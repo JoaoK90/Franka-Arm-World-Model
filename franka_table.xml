@@ -59,18 +59,11 @@
     <camera name="front" pos="1.6 0.9 0.8" xyaxes="-0.5 0.87 0 -0.3 -0.17 0.94" fovy="45"/>
 
     <!-- Objects to push / move (free bodies) -->
-    <body name="red_block" pos="0.62 0.12 0.02">
+    <body name="red_block" pos="0.30 -0.35 0.02">
       <freejoint/>
       <geom type="box" size="0.02 0.02 0.02" rgba="0.85 0.15 0.15 1" mass="0.05" friction="1 0.005 0.0001"/>
     </body>
-    <body name="green_block" pos="0.70 -0.08 0.02">
-      <freejoint/>
-      <geom type="box" size="0.02 0.02 0.02" rgba="0.15 0.7 0.2 1" mass="0.05" friction="1 0.005 0.0001"/>
-    </body>
-    <body name="yellow_cup" pos="0.55 -0.16 0.03">
-      <freejoint/>
-      <geom type="cylinder" size="0.03 0.03" rgba="0.85 0.85 0.1 1" mass="0.05" friction="1 0.005 0.0001"/>
-    </body>
+
   </worldbody>
 
   <!-- "ready": gripper pointing down ~22 cm above the table, pulled back so the camera sees the objects, good start pose for data collection.

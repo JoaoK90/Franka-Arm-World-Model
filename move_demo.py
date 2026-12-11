@@ -88,6 +88,7 @@ def main():
                     viewer.sync()
                     time.sleep(8 * model.opt.timestep)
         q = q_goal
+        print("End of waypoint")
 
     bx2, by2, _ = data.xpos[red]
     print(f"red block end:   x={bx2:.3f}  y={by2:.3f}  (moved {bx2 - bx:+.3f} m in x)")
