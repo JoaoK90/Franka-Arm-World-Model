@@ -1,11 +1,10 @@
 SIMULATION - Franka Panda + table (MuJoCo)
 ==========================================
 
-Setup (conda env "AI"):
-    conda activate AI
-    pip install -r requirements.txt   (mujoco + numpy, already installed in AI)
+Setup:
+    requirements.txt   (mujoco + numpy)
 
-Run (from the Project folder, with "conda activate AI"):
+Run:
     python sim\view_scene.py      -> interactive viewer (move joints with the Control sliders)
     python sim\move_demo.py       -> arm pushes the red block
     python sim\render_cameras.py  -> saves camera images to sim\renders\
