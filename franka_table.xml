@@ -4,9 +4,9 @@
   World frame: robot base at the origin, table top at z = 0, x points forward.
 -->
 <mujoco model="franka_table">
-  <include file="../mujoco_menagerie/franka_emika_panda/panda.xml"/>
+  <include file="franka_emika_panda/panda.xml"/>
   <!-- panda.xml uses meshdir="assets"; paths are resolved from THIS file's folder -->
-  <compiler meshdir="../mujoco_menagerie/franka_emika_panda/assets"/>
+  <compiler meshdir="franka_emika_panda/assets"/>
 
   <statistic center="0.45 0 0.2" extent="1.2"/>
 

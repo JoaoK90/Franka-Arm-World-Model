@@ -1,14 +1,14 @@
 SIMULATION - Franka Panda + table (MuJoCo)
 ==========================================
 
-Setup (once, from the Project folder):
-    python -m venv .venv
-    .venv\Scripts\python -m pip install -r requirements.txt
+Setup (conda env "AI"):
+    conda activate AI
+    pip install -r requirements.txt   (mujoco + numpy, already installed in AI)
 
-Run (from the Project folder):
-    .venv\Scripts\python sim\view_scene.py      -> interactive viewer (move joints with the Control sliders)
-    .venv\Scripts\python sim\move_demo.py       -> arm pushes the red block
-    .venv\Scripts\python sim\render_cameras.py  -> saves camera images to sim\renders\
+Run (from the Project folder, with "conda activate AI"):
+    python sim\view_scene.py      -> interactive viewer (move joints with the Control sliders)
+    python sim\move_demo.py       -> arm pushes the red block
+    python sim\render_cameras.py  -> saves camera images to sim\renders\
 
 Files:
     franka_table.xml   scene: table, aluminium frame, overhead camera, 2 blocks + 1 cup,

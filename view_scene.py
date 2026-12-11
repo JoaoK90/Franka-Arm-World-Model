@@ -1,6 +1,6 @@
 """Open the scene in MuJoCo's interactive viewer.
 
-Usage:  .venv\\Scripts\\python sim\\view_scene.py
+Usage (conda activate AI):  python sim\\view_scene.py
 
 In the window:
 - Right panel > "Control": sliders that move each joint (actuator1..7) and the gripper (actuator8).
