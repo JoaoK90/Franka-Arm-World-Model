@@ -1,0 +1,81 @@
+<!--
+  Simple lab scene: Franka Emika Panda on a table, a few blocks, an aluminium
+  frame with an overhead camera (like the real setup).
+  World frame: robot base at the origin, table top at z = 0, x points forward.
+-->
+<mujoco model="franka_table">
+  <include file="../mujoco_menagerie/franka_emika_panda/panda.xml"/>
+  <!-- panda.xml uses meshdir="assets"; paths are resolved from THIS file's folder -->
+  <compiler meshdir="../mujoco_menagerie/franka_emika_panda/assets"/>
+
+  <statistic center="0.45 0 0.2" extent="1.2"/>
+
+  <visual>
+    <headlight diffuse="0.35 0.35 0.35" ambient="0.25 0.25 0.25" specular="0 0 0"/>
+    <global azimuth="150" elevation="-25" offwidth="640" offheight="480"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.9 0.9 0.9" rgb2="0.6 0.6 0.6" width="512" height="3072"/>
+    <texture type="2d" name="floor_tex" builtin="flat" rgb1="0.65 0.65 0.65" width="64" height="64"/>
+    <material name="floor_mat" texture="floor_tex"/>
+    <material name="table_mat" rgba="0.78 0.78 0.76 1"/>
+    <material name="leg_mat" rgba="0.1 0.1 0.1 1"/>
+    <material name="alu_mat" rgba="0.75 0.75 0.78 1" specular="0.6"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0.5 0 2.0" dir="0 0 -1" directional="true" diffuse="0.45 0.45 0.45"/>
+    <light pos="1.5 1.0 1.5" dir="-1 -0.7 -1" diffuse="0.3 0.3 0.3"/>
+
+    <geom name="floor" type="plane" size="3 3 0.05" pos="0 0 -0.75" material="floor_mat"/>
+
+    <!-- Table (top surface at z = 0) -->
+    <body name="table" pos="0.4 0 0">
+      <geom name="table_top" type="box" size="0.6 0.45 0.02" pos="0 0 -0.02" material="table_mat"/>
+      <geom type="box" size="0.02 0.02 0.365" pos=" 0.56  0.41 -0.405" material="leg_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.02 0.02 0.365" pos=" 0.56 -0.41 -0.405" material="leg_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.02 0.02 0.365" pos="-0.56  0.41 -0.405" material="leg_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.02 0.02 0.365" pos="-0.56 -0.41 -0.405" material="leg_mat" contype="0" conaffinity="0"/>
+    </body>
+
+    <!-- Aluminium frame holding the overhead camera (visual only, no collisions) -->
+    <body name="camera_frame" pos="0.55 0 0">
+      <geom type="box" size="0.015 0.015 0.45" pos=" 0.3  0.42 0.45" material="alu_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.015 0.015 0.45" pos=" 0.3 -0.42 0.45" material="alu_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.015 0.015 0.45" pos="-0.3  0.42 0.45" material="alu_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.015 0.015 0.45" pos="-0.3 -0.42 0.45" material="alu_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.015 0.42 0.015" pos=" 0.3  0 0.9" material="alu_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.015 0.42 0.015" pos="-0.3  0 0.9" material="alu_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.3 0.015 0.015" pos=" 0  0.42 0.9" material="alu_mat" contype="0" conaffinity="0"/>
+      <geom type="box" size="0.3 0.015 0.015" pos=" 0 -0.42 0.9" material="alu_mat" contype="0" conaffinity="0"/>
+      <!-- cross bar in the middle that holds the camera -->
+      <geom type="box" size="0.015 0.42 0.015" pos=" 0  0 0.9" material="alu_mat" contype="0" conaffinity="0"/>
+    </body>
+
+    <!-- Overhead camera looking straight down at the workspace (dataset camera) -->
+    <camera name="overhead" pos="0.55 0 0.88" xyaxes="0 -1 0 1 0 0" fovy="58"/>
+    <!-- Extra camera for nice side views / videos -->
+    <camera name="front" pos="1.6 0.9 0.8" xyaxes="-0.5 0.87 0 -0.3 -0.17 0.94" fovy="45"/>
+
+    <!-- Objects to push / move (free bodies) -->
+    <body name="red_block" pos="0.62 0.12 0.02">
+      <freejoint/>
+      <geom type="box" size="0.02 0.02 0.02" rgba="0.85 0.15 0.15 1" mass="0.05" friction="1 0.005 0.0001"/>
+    </body>
+    <body name="green_block" pos="0.70 -0.08 0.02">
+      <freejoint/>
+      <geom type="box" size="0.02 0.02 0.02" rgba="0.15 0.7 0.2 1" mass="0.05" friction="1 0.005 0.0001"/>
+    </body>
+    <body name="yellow_cup" pos="0.55 -0.16 0.03">
+      <freejoint/>
+      <geom type="cylinder" size="0.03 0.03" rgba="0.85 0.85 0.1 1" mass="0.05" friction="1 0.005 0.0001"/>
+    </body>
+  </worldbody>
+
+  <!-- "ready": gripper pointing down ~22 cm above the table, pulled back so the camera sees the objects, good start pose for data collection.
+       Only the 9 robot values are given; the objects keep their default poses. -->
+  <keyframe>
+    <key name="ready" qpos="0 -0.4 0 -2.8 0 2.4 0.785 0.04 0.04" ctrl="0 -0.4 0 -2.8 0 2.4 0.785 255"/>
+  </keyframe>
+</mujoco>
