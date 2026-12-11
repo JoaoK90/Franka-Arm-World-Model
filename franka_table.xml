@@ -45,10 +45,10 @@
       <geom type="box" size="0.015 0.015 0.45" pos="0  0.42 0.45" material="alu_mat" contype="0" conaffinity="0"/>
       <geom type="box" size="0.015 0.015 0.45" pos="0 -0.42 0.45" material="alu_mat" contype="0" conaffinity="0"/>
       <geom type="box" size="0.015 0.42 0.015" pos="0  0    0.9"  material="alu_mat" contype="0" conaffinity="0"/>
-      <!-- Dataset camera: hangs just below the middle of the top tube, tilted ~21 deg toward the arm,
-           aimed at the workspace center (x = 0.52, y = 0, on the table).
-           xyaxes = image right (world -y), then image up (0.934, 0, -0.358). -->
-      <camera name="overhead" pos="0 0 0.86" xyaxes="0 -1 0 0.934 0 -0.358" fovy="58"/>
+      <!-- Dataset camera: hangs just below the middle of the top tube, tilted 16 deg toward the arm,
+           aimed at x = 0.60, y = 0 on the table.
+           xyaxes = image right (world -y), then image up (cos 16, 0, -sin 16). -->
+      <camera name="overhead" pos="0 0 0.86" xyaxes="0 -1 0 0.961 0 -0.276" fovy="58"/>
     </body>
 
     <!-- Extra camera for nice side views / videos -->
