@@ -3,7 +3,7 @@
 Shows how to move the gripper to an (x, y, z) position with a small IK solver.
 This is the same kind of action the world model will use later.
 
-Usage (conda activate AI):
+Usage:
     python sim\\move_demo.py             (opens a window)
     python sim\\move_demo.py --headless  (no window, prints results)
 """

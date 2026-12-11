@@ -1,6 +1,6 @@
 """Generate overhead renders with red_block placed across a grid of (x, y) coordinates.
 
-Usage (conda activate AI): python sim\\render_grid.py
+Usage: python generate_renders.py
 """
 from pathlib import Path
 import struct

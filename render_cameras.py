@@ -1,6 +1,6 @@
 """Render the scene's cameras to PNG files (no window needed).
 
-Usage (conda activate AI):  python sim\\render_cameras.py
+Usage:  python sim\\render_cameras.py
 """
 from pathlib import Path
 
