@@ -13,9 +13,9 @@ env/
 .conda/
 
 # Datasets, checkpoints, and ML logs
-data/
-datasets/
-checkpoints/
+/data/
+/datasets/
+/checkpoints/
 *.npz
 *.npy
 *.pt
@@ -26,7 +26,7 @@ runs/
 logs/
 
 # Generated renders and videos
-renders/
+/renders/
 *.mp4
 *.gif
 
