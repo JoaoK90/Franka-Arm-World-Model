@@ -15,14 +15,14 @@ The dashed hexagons in the middle are side tasks anyone can pick up at any time.
 - [x] **Sim setup** — MuJoCo scene (`assets/franka_table.xml`), IK + gravity compensation (`sim/robot.py`)
 - [x] **Position dataset** — Mixed pushing policy (`sim/policy.py`), collector and validator (`scripts/data/`); validated on 1,000 episodes (~30k transitions, 43.2% contact, 100% workspace coverage, 1.63 mm mean tip error)
 - [x] **Small world model** — Residual MLP on 6D positions (`models/mlp_wm.py`, `scripts/train/train_mlp.py`, `scripts/eval/eval_mlp.py`); evaluated on 75 held-out test episodes (1.82 mm 1-step contact error, 0.40 cm 5-step rollout, 0.85 cm 10-step rollout)
-- [ ] **CEM planner** — Planning on the small model
+- [x] **CEM planner** — Vectorized CEM + receding-horizon MPC (`planning/cem.py`, `scripts/demos/run_mpc.py`, `scripts/eval/eval_cem.py`); 100% success on 30 random tasks (1.06 cm mean final dist, 15.7 steps, 66.5 ms/step) and 100% recovery under mid-run perturbations
 - [ ] **Image dataset** — Cropped overhead frames
 - [ ] **DINO-WM** — Frozen encoder + latent predictor
 - [ ] **Visual MPC** — Closed-loop control toward a goal image + human perturbation
 - [ ] **Demo and report** — GIFs, MLP vs. DINO-WM comparison, slides
 
 ### Side tasks
-- [ ] **Planner dry run** — MuJoCo as the model
+- [x] **Planner dry run** — Covered directly by validating `CEMPlanner` on the position MLP
 - [ ] **DINO-WM codebase** — Data format and training setup
 - [ ] **Encoder test** — Features vs. block shift
 - [ ] **Eval and video tools** — Metrics and GIFs

@@ -18,11 +18,14 @@ Franka-Arm-World-Model/
 │   └── utils.py               # Lightweight PNG writer
 ├── models/                    # World model architectures
 │   └── mlp_wm.py              # Position-based residual MLP world model
+├── planning/                  # Trajectory optimizers (CEM + MPC)
+│   └── cem.py                 # Model-agnostic vectorized CEM planner
 ├── scripts/                   # Runnable CLI scripts
 │   ├── demos/                 # Interactive viewer, demos, and camera renders
 │   │   ├── view_scene.py
 │   │   ├── move_demo.py
 │   │   ├── explore.py
+│   │   ├── run_mpc.py         # Live closed-loop MPC demo with goal marker & mouse perturbation
 │   │   ├── render_cameras.py
 │   │   └── generate_renders.py
 │   ├── data/                  # Dataset collection and validation
@@ -30,8 +33,9 @@ Franka-Arm-World-Model/
 │   │   └── check_dataset.py
 │   ├── train/                 # Model training
 │   │   └── train_mlp.py
-│   └── eval/                  # Model evaluation and rollout plots
-│       └── eval_mlp.py
+│   └── eval/                  # Model and planner evaluation
+│       ├── eval_mlp.py
+│       └── eval_cem.py
 ├── docs/                      # Roadmap and diagrams
 ├── data/                      # (gitignored) Collected datasets
 ├── checkpoints/               # (gitignored) Trained model weights
@@ -75,6 +79,10 @@ python scripts/data/check_dataset.py
 # 4. Train and evaluate the position-based MLP world model
 python scripts/train/train_mlp.py
 python scripts/eval/eval_mlp.py
+
+# 5. Run live closed-loop CEM + MPC demo (drag the red block with Ctrl + right-drag!)
+python scripts/demos/run_mpc.py
+python scripts/eval/eval_cem.py
 ```
 
 ## Shared Simulation Conventions (`sim/config.py`)
