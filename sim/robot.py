@@ -1,0 +1,94 @@
+"""MuJoCo model loader, inverse kinematics, state helpers, and smooth joint control."""
+import time
+
+import mujoco
+import numpy as np
+
+from sim.config import ARM_BODIES, GRIPPER_DOWN, MOVE_FRAC, SCENE_XML, TIP_OFFSET
+
+
+def load_model(scene_path=SCENE_XML, gravcomp=True):
+    """Load the MuJoCo scene, optionally enabling gravity compensation on the Panda arm."""
+    if not gravcomp:
+        return mujoco.MjModel.from_xml_path(str(scene_path))
+
+    spec = mujoco.MjSpec.from_file(str(scene_path))
+    for body in spec.bodies:
+        if body.name in ARM_BODIES:
+            body.gravcomp = 1.0
+    return spec.compile()
+
+
+def tip_position(model, data):
+    """Return the 3D world position of the gripper tip (between the fingertips)."""
+    hand_id = model.body("hand").id
+    return data.xpos[hand_id] + data.xmat[hand_id].reshape(3, 3) @ TIP_OFFSET
+
+
+def block_yaw(model, data, body_name="red_block"):
+    """Extract a body's yaw (rotation around world Z) in radians from its quaternion."""
+    body_id = model.body(body_name).id
+    w, x, y, z = data.xquat[body_id]
+    return float(np.arctan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)))
+
+
+def set_block_pose(model, data, x, y, yaw=0.0, z=0.02, body_name="red_block"):
+    """Place a free-joint block at (x, y, z) with the given yaw in radians."""
+    body_id = model.body(body_name).id
+    jnt_id = model.body_jntadr[body_id]
+    adr = model.jnt_qposadr[jnt_id]
+    data.qpos[adr : adr + 3] = [x, y, z]
+    data.qpos[adr + 3 : adr + 7] = [np.cos(yaw / 2.0), 0.0, 0.0, np.sin(yaw / 2.0)]
+
+
+def solve_ik(model, data, target_pos, q_start, iters=200):
+    """Damped least-squares IK for the 7 arm joints (3D position + gripper pointing down)."""
+    hand_id = model.body("hand").id
+    d = mujoco.MjData(model)
+    d.qpos[:] = data.qpos
+    d.qpos[:7] = q_start
+    jacp = np.zeros((3, model.nv))
+    jacr = np.zeros((3, model.nv))
+
+    for _ in range(iters):
+        mujoco.mj_kinematics(model, d)
+        mujoco.mj_comPos(model, d)
+        rot = d.xmat[hand_id].reshape(3, 3)
+        tip = d.xpos[hand_id] + rot @ TIP_OFFSET
+        pos_err = target_pos - tip
+        rot_err = np.cross(rot[:, 2], GRIPPER_DOWN[:, 2])
+        err = np.concatenate([pos_err, 0.5 * rot_err])
+        if np.linalg.norm(pos_err) < 1e-4:
+            break
+        mujoco.mj_jac(model, d, jacp, jacr, tip, hand_id)
+        jac = np.vstack([jacp[:, :7], jacr[:, :7]])
+        dq = jac.T @ np.linalg.solve(jac @ jac.T + 1e-4 * np.eye(6), err)
+        d.qpos[:7] = np.clip(d.qpos[:7] + dq, model.jnt_range[:7, 0], model.jnt_range[:7, 1])
+
+    return d.qpos[:7].copy()
+
+
+def move_joints_smooth(model, data, q_goal, duration, move_frac=MOVE_FRAC, viewer=None, step_counter=None):
+    """Ramp joint targets smoothly from current ctrl to q_goal, then hold for the rest.
+
+    Returns False if the interactive viewer window was closed, True otherwise.
+    """
+    q_from = data.ctrl[:7].copy()
+    n_steps = round(duration / model.opt.timestep)
+    move_steps = max(1, round(move_frac * n_steps))
+    if step_counter is None:
+        step_counter = [0]
+
+    for i in range(n_steps):
+        alpha = min(1.0, (i + 1) / move_steps)
+        data.ctrl[:7] = q_from + alpha * (q_goal - q_from)
+        mujoco.mj_step(model, data)
+        step_counter[0] += 1
+        if viewer is not None:
+            if not viewer.is_running():
+                return False
+            if step_counter[0] % 8 == 0:
+                viewer.sync()
+                time.sleep(8 * model.opt.timestep)
+
+    return True

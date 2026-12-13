@@ -1,6 +1,6 @@
 <!--
-  Simple lab scene: Franka Emika Panda on a table, a few blocks, an aluminium
-  frame with an overhead camera (like the real setup).
+  Simple lab scene: Franka Emika Panda on a table, a red block, and an aluminium
+  frame with an overhead camera (matching the real lab setup).
   World frame: robot base at the origin, table top at z = 0, x points forward.
 -->
 <mujoco model="franka_table">
@@ -51,11 +51,11 @@
       <camera name="overhead" pos="0 0 0.86" xyaxes="0 -1 0 0.961 0 -0.276" fovy="58"/>
     </body>
 
-    <!-- Extra camera for nice side views / videos -->
-    <camera name="front" pos="1.6 0.9 0.8" xyaxes="-0.5 0.87 0 -0.3 -0.17 0.94" fovy="45"/>
+    <!-- Extra camera for nice side views / videos (clear 3/4 view without frame posts blocking) -->
+    <camera name="front" pos="0.35 -1.25 0.72" xyaxes="0.997 -0.080 0 0.032 0.394 0.918" fovy="45"/>
 
-    <!-- Objects to push / move (free bodies) -->
-    <body name="red_block" pos="0.30 -0.35 0.02">
+    <!-- Object to push / move (free body, centered in workspace by default) -->
+    <body name="red_block" pos="0.55 0 0.02">
       <freejoint/>
       <geom type="box" size="0.02 0.02 0.02" rgba="0.85 0.15 0.15 1" mass="0.05" friction="1 0.005 0.0001"/>
     </body>
