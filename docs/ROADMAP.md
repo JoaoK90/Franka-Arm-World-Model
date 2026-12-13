@@ -7,3 +7,22 @@ Each colored block is a milestone, and the pills hanging off it are the small st
 The first half of the path uses a small world model that works on positions instead of images. We collect states and actions from the simulator, train an MLP to predict the next state and plan with it using CEM. That way the whole loop of data, model and planner runs on something small enough to debug. The second half moves to camera images: an image dataset, DINO-WM on top of a frozen encoder, and the same planner steering the arm toward a goal image.
 
 The dashed hexagons in the middle are side tasks anyone can pick up at any time. Each arrow points to the milestone that needs it. The encoder test and the DINO-WM codebase feed DINO-WM. The planner dry run tests the CEM planner early by using MuJoCo itself as the model. The eval and video tools are for visual MPC and the final report.
+
+
+## Progress
+
+### Main path
+- [x] **Sim setup** — MuJoCo scene (`assets/franka_table.xml`), IK + gravity compensation (`sim/robot.py`)
+- [x] **Position dataset** — Mixed pushing policy (`sim/policy.py`), collector and validator (`scripts/data/`); validated on 1,000 episodes (~30k transitions, 43.2% contact, 100% workspace coverage, 1.63 mm mean tip error)
+- [ ] **Small world model** — MLP on positions
+- [ ] **CEM planner** — Planning on the small model
+- [ ] **Image dataset** — Cropped overhead frames
+- [ ] **DINO-WM** — Frozen encoder + latent predictor
+- [ ] **Visual MPC** — Closed-loop control toward a goal image + human perturbation
+- [ ] **Demo and report** — GIFs, MLP vs. DINO-WM comparison, slides
+
+### Side tasks
+- [ ] **Planner dry run** — MuJoCo as the model
+- [ ] **DINO-WM codebase** — Data format and training setup
+- [ ] **Encoder test** — Features vs. block shift
+- [ ] **Eval and video tools** — Metrics and GIFs
