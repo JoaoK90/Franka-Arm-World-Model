@@ -16,6 +16,8 @@ Franka-Arm-World-Model/
 │   ├── robot.py               # Model loader (with gravcomp), IK, smooth control
 │   ├── policy.py              # Mixed pushing policy and single-episode runner
 │   └── utils.py               # Lightweight PNG writer
+├── models/                    # World model architectures
+│   └── mlp_wm.py              # Position-based residual MLP world model
 ├── scripts/                   # Runnable CLI scripts
 │   ├── demos/                 # Interactive viewer, demos, and camera renders
 │   │   ├── view_scene.py
@@ -23,12 +25,17 @@ Franka-Arm-World-Model/
 │   │   ├── explore.py
 │   │   ├── render_cameras.py
 │   │   └── generate_renders.py
-│   └── data/                  # Dataset collection and validation
-│       ├── collect_positions.py
-│       └── check_dataset.py
+│   ├── data/                  # Dataset collection and validation
+│   │   ├── collect_positions.py
+│   │   └── check_dataset.py
+│   ├── train/                 # Model training
+│   │   └── train_mlp.py
+│   └── eval/                  # Model evaluation and rollout plots
+│       └── eval_mlp.py
 ├── docs/                      # Roadmap and diagrams
 ├── data/                      # (gitignored) Collected datasets
-├── renders/                   # (gitignored) Camera renders (cameras/, overhead/)
+├── checkpoints/               # (gitignored) Trained model weights
+├── renders/                   # (gitignored) Camera renders, loss curves, rollouts
 ├── requirements.txt
 └── README.md
 ```
@@ -44,30 +51,30 @@ uv venv --python 3.12
 # Linux / macOS:
 # source .venv/bin/activate
 
+# Install PyTorch with CUDA first if you have an NVIDIA GPU:
+uv pip install torch --index-url https://download.pytorch.org/whl/cu124
 uv pip install -r requirements.txt
 ```
 
 ## Quick Start
 
 ```bash
-# Inspect the 3D scene interactively
+# 1. Inspect the 3D scene and demos
 python scripts/demos/view_scene.py
-
-# Run the scripted pushing demo
 python scripts/demos/move_demo.py
-
-# Render "overhead" and "front" camera views into renders/cameras/
-python scripts/demos/render_cameras.py
-
-# Generate the 6x8 overhead grid into renders/overhead/
-python scripts/demos/generate_renders.py
-
-# Watch one exploration episode (75% noisy pushes, 25% smooth random walk)
 python scripts/demos/explore.py --seed 0
 
-# Collect a 200-episode pilot position dataset and validate it
-python scripts/data/collect_positions.py --episodes 200
+# 2. Render camera views into renders/cameras/ and renders/overhead/
+python scripts/demos/render_cameras.py
+python scripts/demos/generate_renders.py
+
+# 3. Collect and validate the position dataset
+python scripts/data/collect_positions.py --episodes 1000
 python scripts/data/check_dataset.py
+
+# 4. Train and evaluate the position-based MLP world model
+python scripts/train/train_mlp.py
+python scripts/eval/eval_mlp.py
 ```
 
 ## Shared Simulation Conventions (`sim/config.py`)
