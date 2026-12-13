@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1720" height="1110" viewBox="0 0 1720 1110">
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2B2D42"/></marker><marker id="head-dash" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8D99AE"/></marker></defs>
+<rect width="1720" height="1110" fill="#FFFFFF"/>
+<text x="60" y="52" font-family="Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Robotic arm in a world model</text>
+<text x="60" y="84" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="400" fill="#5C6378" text-anchor="start" dominant-baseline="central"></text>
+<circle cx="190" cy="400" r="56" fill="#8D99AE"/>
+<text x="190" y="391" font-family="Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Sim setup</text>
+<text x="190" y="413" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">done</text>
+<line x1="485" y1="365" x2="485" y2="148.0" stroke="#2A9D8F" stroke-width="2"/>
+<line x1="485" y1="324.0" x2="507" y2="324.0" stroke="#2A9D8F" stroke-width="2"/>
+<circle cx="485" cy="324.0" r="3.5" fill="#2A9D8F"/>
+<rect x="507" y="307.0" width="240" height="34" rx="17.0" fill="#E1F1EF" stroke="#2A9D8F" stroke-width="1.2"/>
+<text x="523" y="324.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Check coverage and contacts</text>
+<line x1="485" y1="280.0" x2="507" y2="280.0" stroke="#2A9D8F" stroke-width="2"/>
+<circle cx="485" cy="280.0" r="3.5" fill="#2A9D8F"/>
+<rect x="507" y="263.0" width="240" height="34" rx="17.0" fill="#E1F1EF" stroke="#2A9D8F" stroke-width="1.2"/>
+<text x="523" y="280.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Run many episodes</text>
+<line x1="485" y1="236.0" x2="507" y2="236.0" stroke="#2A9D8F" stroke-width="2"/>
+<circle cx="485" cy="236.0" r="3.5" fill="#2A9D8F"/>
+<rect x="507" y="219.0" width="240" height="34" rx="17.0" fill="#E1F1EF" stroke="#2A9D8F" stroke-width="1.2"/>
+<text x="523" y="236.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Save state and clipped action</text>
+<line x1="485" y1="192.0" x2="507" y2="192.0" stroke="#2A9D8F" stroke-width="2"/>
+<circle cx="485" cy="192.0" r="3.5" fill="#2A9D8F"/>
+<rect x="507" y="175.0" width="240" height="34" rx="17.0" fill="#E1F1EF" stroke="#2A9D8F" stroke-width="1.2"/>
+<text x="523" y="192.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">One episode as a function</text>
+<line x1="485" y1="148.0" x2="507" y2="148.0" stroke="#2A9D8F" stroke-width="2"/>
+<circle cx="485" cy="148.0" r="3.5" fill="#2A9D8F"/>
+<rect x="507" y="131.0" width="240" height="34" rx="17.0" fill="#E1F1EF" stroke="#2A9D8F" stroke-width="1.2"/>
+<text x="523" y="148.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Tidy up the exploration script</text>
+<line x1="925" y1="365" x2="925" y2="192.0" stroke="#3A6EA5" stroke-width="2"/>
+<line x1="925" y1="324.0" x2="947" y2="324.0" stroke="#3A6EA5" stroke-width="2"/>
+<circle cx="925" cy="324.0" r="3.5" fill="#3A6EA5"/>
+<rect x="947" y="307.0" width="240" height="34" rx="17.0" fill="#E3EBF2" stroke="#3A6EA5" stroke-width="1.2"/>
+<text x="963" y="324.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Roll out several steps</text>
+<line x1="925" y1="280.0" x2="947" y2="280.0" stroke="#3A6EA5" stroke-width="2"/>
+<circle cx="925" cy="280.0" r="3.5" fill="#3A6EA5"/>
+<rect x="947" y="263.0" width="240" height="34" rx="17.0" fill="#E3EBF2" stroke="#3A6EA5" stroke-width="1.2"/>
+<text x="963" y="280.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Train and plot the loss</text>
+<line x1="925" y1="236.0" x2="947" y2="236.0" stroke="#3A6EA5" stroke-width="2"/>
+<circle cx="925" cy="236.0" r="3.5" fill="#3A6EA5"/>
+<rect x="947" y="219.0" width="240" height="34" rx="17.0" fill="#E3EBF2" stroke="#3A6EA5" stroke-width="1.2"/>
+<text x="963" y="236.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Predict the change in state</text>
+<line x1="925" y1="192.0" x2="947" y2="192.0" stroke="#3A6EA5" stroke-width="2"/>
+<circle cx="925" cy="192.0" r="3.5" fill="#3A6EA5"/>
+<rect x="947" y="175.0" width="240" height="34" rx="17.0" fill="#E3EBF2" stroke="#3A6EA5" stroke-width="1.2"/>
+<text x="963" y="192.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Split train and val by episode</text>
+<line x1="1365" y1="365" x2="1365" y2="192.0" stroke="#7B5EA7" stroke-width="2"/>
+<line x1="1365" y1="324.0" x2="1387" y2="324.0" stroke="#7B5EA7" stroke-width="2"/>
+<circle cx="1365" cy="324.0" r="3.5" fill="#7B5EA7"/>
+<rect x="1387" y="307.0" width="240" height="34" rx="17.0" fill="#EDE8F3" stroke="#7B5EA7" stroke-width="1.2"/>
+<text x="1403" y="324.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Success rate on random goals</text>
+<line x1="1365" y1="280.0" x2="1387" y2="280.0" stroke="#7B5EA7" stroke-width="2"/>
+<circle cx="1365" cy="280.0" r="3.5" fill="#7B5EA7"/>
+<rect x="1387" y="263.0" width="240" height="34" rx="17.0" fill="#EDE8F3" stroke="#7B5EA7" stroke-width="1.2"/>
+<text x="1403" y="280.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Replan after every action</text>
+<line x1="1365" y1="236.0" x2="1387" y2="236.0" stroke="#7B5EA7" stroke-width="2"/>
+<circle cx="1365" cy="236.0" r="3.5" fill="#7B5EA7"/>
+<rect x="1387" y="219.0" width="240" height="34" rx="17.0" fill="#EDE8F3" stroke="#7B5EA7" stroke-width="1.2"/>
+<text x="1403" y="236.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Sample, keep the best, refit</text>
+<line x1="1365" y1="192.0" x2="1387" y2="192.0" stroke="#7B5EA7" stroke-width="2"/>
+<circle cx="1365" cy="192.0" r="3.5" fill="#7B5EA7"/>
+<rect x="1387" y="175.0" width="240" height="34" rx="17.0" fill="#EDE8F3" stroke="#7B5EA7" stroke-width="1.2"/>
+<text x="1403" y="192.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Cost: distance to the goal</text>
+<line x1="1365" y1="875" x2="1365" y2="1048.0" stroke="#E09F3E" stroke-width="2"/>
+<line x1="1365" y1="916.0" x2="1387" y2="916.0" stroke="#E09F3E" stroke-width="2"/>
+<circle cx="1365" cy="916.0" r="3.5" fill="#E09F3E"/>
+<rect x="1387" y="899.0" width="240" height="34" rx="17.0" fill="#FBF2E4" stroke="#E09F3E" stroke-width="1.2"/>
+<text x="1403" y="916.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Crop and resize the camera view</text>
+<line x1="1365" y1="960.0" x2="1387" y2="960.0" stroke="#E09F3E" stroke-width="2"/>
+<circle cx="1365" cy="960.0" r="3.5" fill="#E09F3E"/>
+<rect x="1387" y="943.0" width="240" height="34" rx="17.0" fill="#FBF2E4" stroke="#E09F3E" stroke-width="1.2"/>
+<text x="1403" y="960.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">One image per step</text>
+<line x1="1365" y1="1004.0" x2="1387" y2="1004.0" stroke="#E09F3E" stroke-width="2"/>
+<circle cx="1365" cy="1004.0" r="3.5" fill="#E09F3E"/>
+<rect x="1387" y="987.0" width="240" height="34" rx="17.0" fill="#FBF2E4" stroke="#E09F3E" stroke-width="1.2"/>
+<text x="1403" y="1004.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Pilot run, check the GIFs</text>
+<line x1="1365" y1="1048.0" x2="1387" y2="1048.0" stroke="#E09F3E" stroke-width="2"/>
+<circle cx="1365" cy="1048.0" r="3.5" fill="#E09F3E"/>
+<rect x="1387" y="1031.0" width="240" height="34" rx="17.0" fill="#FBF2E4" stroke="#E09F3E" stroke-width="1.2"/>
+<text x="1403" y="1048.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Full run with parallel workers</text>
+<line x1="925" y1="875" x2="925" y2="1048.0" stroke="#E76F51" stroke-width="2"/>
+<line x1="925" y1="916.0" x2="947" y2="916.0" stroke="#E76F51" stroke-width="2"/>
+<circle cx="925" cy="916.0" r="3.5" fill="#E76F51"/>
+<rect x="947" y="899.0" width="240" height="34" rx="17.0" fill="#FCEBE7" stroke="#E76F51" stroke-width="1.2"/>
+<text x="963" y="916.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Encode frames once</text>
+<line x1="925" y1="960.0" x2="947" y2="960.0" stroke="#E76F51" stroke-width="2"/>
+<circle cx="925" cy="960.0" r="3.5" fill="#E76F51"/>
+<rect x="947" y="943.0" width="240" height="34" rx="17.0" fill="#FCEBE7" stroke="#E76F51" stroke-width="1.2"/>
+<text x="963" y="960.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Train the predictor</text>
+<line x1="925" y1="1004.0" x2="947" y2="1004.0" stroke="#E76F51" stroke-width="2"/>
+<circle cx="925" cy="1004.0" r="3.5" fill="#E76F51"/>
+<rect x="947" y="987.0" width="240" height="34" rx="17.0" fill="#FCEBE7" stroke="#E76F51" stroke-width="1.2"/>
+<text x="963" y="1004.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Compare with a copy baseline</text>
+<line x1="925" y1="1048.0" x2="947" y2="1048.0" stroke="#E76F51" stroke-width="2"/>
+<circle cx="925" cy="1048.0" r="3.5" fill="#E76F51"/>
+<rect x="947" y="1031.0" width="240" height="34" rx="17.0" fill="#FCEBE7" stroke="#E76F51" stroke-width="1.2"/>
+<text x="963" y="1048.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Probe the block position</text>
+<line x1="485" y1="875" x2="485" y2="1048.0" stroke="#6A994E" stroke-width="2"/>
+<line x1="485" y1="916.0" x2="507" y2="916.0" stroke="#6A994E" stroke-width="2"/>
+<circle cx="485" cy="916.0" r="3.5" fill="#6A994E"/>
+<rect x="507" y="899.0" width="240" height="34" rx="17.0" fill="#EAF1E6" stroke="#6A994E" stroke-width="1.2"/>
+<text x="523" y="916.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Goal images</text>
+<line x1="485" y1="960.0" x2="507" y2="960.0" stroke="#6A994E" stroke-width="2"/>
+<circle cx="485" cy="960.0" r="3.5" fill="#6A994E"/>
+<rect x="507" y="943.0" width="240" height="34" rx="17.0" fill="#EAF1E6" stroke="#6A994E" stroke-width="1.2"/>
+<text x="523" y="960.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Predictor inside the planner</text>
+<line x1="485" y1="1004.0" x2="507" y2="1004.0" stroke="#6A994E" stroke-width="2"/>
+<circle cx="485" cy="1004.0" r="3.5" fill="#6A994E"/>
+<rect x="507" y="987.0" width="240" height="34" rx="17.0" fill="#EAF1E6" stroke="#6A994E" stroke-width="1.2"/>
+<text x="523" y="1004.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Success rate and timing</text>
+<line x1="485" y1="1048.0" x2="507" y2="1048.0" stroke="#6A994E" stroke-width="2"/>
+<circle cx="485" cy="1048.0" r="3.5" fill="#6A994E"/>
+<rect x="507" y="1031.0" width="240" height="34" rx="17.0" fill="#EAF1E6" stroke="#6A994E" stroke-width="1.2"/>
+<text x="523" y="1048.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Move the block mid-run</text>
+<line x1="95" y1="875" x2="95" y2="1004.0" stroke="#3D405B" stroke-width="2"/>
+<line x1="95" y1="916.0" x2="117" y2="916.0" stroke="#3D405B" stroke-width="2"/>
+<circle cx="95" cy="916.0" r="3.5" fill="#3D405B"/>
+<rect x="117" y="899.0" width="240" height="34" rx="17.0" fill="#E4E4E8" stroke="#3D405B" stroke-width="1.2"/>
+<text x="133" y="916.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">GIFs of wins and failures</text>
+<line x1="95" y1="960.0" x2="117" y2="960.0" stroke="#3D405B" stroke-width="2"/>
+<circle cx="95" cy="960.0" r="3.5" fill="#3D405B"/>
+<rect x="117" y="943.0" width="240" height="34" rx="17.0" fill="#E4E4E8" stroke="#3D405B" stroke-width="1.2"/>
+<text x="133" y="960.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">MLP vs DINO-WM</text>
+<line x1="95" y1="1004.0" x2="117" y2="1004.0" stroke="#3D405B" stroke-width="2"/>
+<circle cx="95" cy="1004.0" r="3.5" fill="#3D405B"/>
+<rect x="117" y="987.0" width="240" height="34" rx="17.0" fill="#E4E4E8" stroke="#3D405B" stroke-width="1.2"/>
+<text x="133" y="1004.0" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="400" fill="#2B2D42" text-anchor="start" dominant-baseline="central">Report and slides</text>
+<rect x="455.0" y="365.0" width="250" height="70" rx="10" fill="#2A9D8F"/>
+<text x="580" y="400" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Position dataset</text>
+<rect x="895.0" y="365.0" width="250" height="70" rx="10" fill="#3A6EA5"/>
+<text x="1020" y="390" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Small world model</text>
+<text x="1020" y="414" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">MLP on positions</text>
+<rect x="1335.0" y="365.0" width="250" height="70" rx="10" fill="#7B5EA7"/>
+<text x="1460" y="390" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">CEM planner</text>
+<text x="1460" y="414" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">on the small model</text>
+<polygon points="1353.0,805.0 1585.0,805.0 1567.0,875.0 1335.0,875.0" fill="#E09F3E"/>
+<text x="1460" y="840" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Image dataset</text>
+<rect x="895.0" y="805.0" width="250" height="70" rx="10" fill="#E76F51"/>
+<text x="1020" y="830" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">DINO-WM</text>
+<text x="1020" y="854" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">frozen encoder + predictor</text>
+<rect x="455.0" y="805.0" width="250" height="70" rx="10" fill="#6A994E"/>
+<text x="580" y="830" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Visual MPC</text>
+<text x="580" y="854" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">toward a goal image</text>
+<ellipse cx="190" cy="840" rx="125.0" ry="39.0" fill="#3D405B"/>
+<text x="190" y="840" font-family="Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">Demo and report</text>
+<path d="M248,400 Q349.5,400.0 451,400" fill="none" stroke="#2B2D42" stroke-width="2.4" marker-end="url(#head)"/>
+<path d="M707,400 Q799.0,400.0 891,400" fill="none" stroke="#2B2D42" stroke-width="2.4" marker-end="url(#head)"/>
+<path d="M1147,400 Q1239.0,400.0 1331,400" fill="none" stroke="#2B2D42" stroke-width="2.4" marker-end="url(#head)"/>
+<path d="M1595,410 Q1659.9770001636637,606.7942820554786 1585,800" fill="none" stroke="#2B2D42" stroke-width="2.4" marker-end="url(#head)"/>
+<path d="M1333,840 Q1241.0,840.0 1149,840" fill="none" stroke="#2B2D42" stroke-width="2.4" marker-end="url(#head)"/>
+<path d="M893,840 Q801.0,840.0 709,840" fill="none" stroke="#2B2D42" stroke-width="2.4" marker-end="url(#head)"/>
+<path d="M453,840 Q386.0,840.0 319,840" fill="none" stroke="#2B2D42" stroke-width="2.4" marker-end="url(#head)"/>
+<polygon points="355.0,620 377.0,581.0 563.0,581.0 585.0,620 563.0,659.0 377.0,659.0" fill="#FFFFFF" stroke="#2B2D42" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="470" y="609" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#2B2D42" text-anchor="middle" dominant-baseline="central">Eval and video tools</text>
+<text x="470" y="632" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5C6378" text-anchor="middle" dominant-baseline="central">metrics, GIFs</text>
+<polygon points="685.0,620 707.0,581.0 893.0,581.0 915.0,620 893.0,659.0 707.0,659.0" fill="#FFFFFF" stroke="#2B2D42" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="800" y="609" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#2B2D42" text-anchor="middle" dominant-baseline="central">Encoder test</text>
+<text x="800" y="632" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5C6378" text-anchor="middle" dominant-baseline="central">features vs block shift</text>
+<polygon points="965.0,620 987.0,581.0 1173.0,581.0 1195.0,620 1173.0,659.0 987.0,659.0" fill="#FFFFFF" stroke="#2B2D42" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="1080" y="609" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#2B2D42" text-anchor="middle" dominant-baseline="central">DINO-WM codebase</text>
+<text x="1080" y="632" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5C6378" text-anchor="middle" dominant-baseline="central">data format, training</text>
+<polygon points="1245.0,620 1267.0,581.0 1453.0,581.0 1475.0,620 1453.0,659.0 1267.0,659.0" fill="#FFFFFF" stroke="#2B2D42" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="1360" y="609" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#2B2D42" text-anchor="middle" dominant-baseline="central">Planner dry run</text>
+<text x="1360" y="632" font-family="Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5C6378" text-anchor="middle" dominant-baseline="central">MuJoCo as the model</text>
+<path d="M420,660 Q353.27566704059655,745.9584980739116 260,802" fill="none" stroke="#8D99AE" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#head-dash)"/>
+<path d="M520,660 Q515.4319334369404,735.1340985696605 550,802" fill="none" stroke="#8D99AE" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#head-dash)"/>
+<path d="M830,660 Q880.2482957629401,744.5050813437872 960,802" fill="none" stroke="#8D99AE" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#head-dash)"/>
+<path d="M1060,660 Q1059.9022650510583,732.3946852184589 1040,802" fill="none" stroke="#8D99AE" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#head-dash)"/>
+<path d="M1360,580 Q1371.5770756741213,501.21566577779777 1420,438" fill="none" stroke="#8D99AE" stroke-width="1.8" stroke-dasharray="7 5" marker-end="url(#head-dash)"/>
+</svg>
