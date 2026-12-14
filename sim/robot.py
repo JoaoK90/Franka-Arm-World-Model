@@ -4,7 +4,7 @@ import time
 import mujoco
 import numpy as np
 
-from sim.config import ARM_BODIES, GRIPPER_DOWN, MOVE_FRAC, SCENE_XML, TIP_OFFSET
+from sim.config import ARM_BODIES, GRIPPER_DOWN, MOVE_FRAC, SCENE_XML, TIP_OFFSET, X_RANGE, Y_RANGE
 
 
 def load_model(scene_path=SCENE_XML, gravcomp=True):
@@ -49,12 +49,29 @@ def get_state_6d(model, data, body_name="red_block"):
     return np.array([ee[0], ee[1], blk[0], blk[1], np.cos(yaw), np.sin(yaw)], dtype=np.float32)
 
 
-def set_goal_marker(model, goal_xy=None, visible=True, alpha=0.8):
-    """Position and toggle visibility of the goal_marker site."""
-    site_id = model.site("goal_marker").id
+def set_goal_marker(model, data=None, goal_xy=None, visible=True, alpha=0.8):
+    """Position and toggle visibility of the mocap goal_marker body."""
+    body_id = model.body("goal_marker").id
+    mocap_id = model.body_mocapid[body_id]
+    geom_id = model.geom("goal_marker_geom").id
     if goal_xy is not None:
-        model.site_pos[site_id] = [float(goal_xy[0]), float(goal_xy[1]), 0.0015]
-    model.site_rgba[site_id, 3] = alpha if visible else 0.0
+        pos = [float(goal_xy[0]), float(goal_xy[1]), 0.0015]
+        model.body_pos[body_id] = pos
+        if data is not None:
+            data.mocap_pos[mocap_id] = pos
+            data.mocap_quat[mocap_id] = [1.0, 0.0, 0.0, 0.0]
+    model.geom_rgba[geom_id, 3] = alpha if visible else 0.0
+
+
+def get_goal_marker_xy(model, data, clamp_to_table=True):
+    """Read the mocap goal_marker (x, y) position, keeping it flat inside the workspace."""
+    mocap_id = model.body_mocapid[model.body("goal_marker").id]
+    if clamp_to_table:
+        data.mocap_pos[mocap_id, 0] = np.clip(data.mocap_pos[mocap_id, 0], *X_RANGE)
+        data.mocap_pos[mocap_id, 1] = np.clip(data.mocap_pos[mocap_id, 1], *Y_RANGE)
+        data.mocap_pos[mocap_id, 2] = 0.0015
+        data.mocap_quat[mocap_id] = [1.0, 0.0, 0.0, 0.0]
+    return data.mocap_pos[mocap_id, :2].astype(np.float32).copy()
 
 
 def set_workspace_bounds_visible(model, visible=True, alpha=0.65):

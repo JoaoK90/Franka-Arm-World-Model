@@ -29,6 +29,7 @@ from planning.cem import CEMPlanner, make_position_push_cost
 from sim.config import ACTION_DT, BLOCK_INIT_X, BLOCK_INIT_Y, MOVE_FRAC, TIP_Z, X_RANGE, Y_RANGE
 from sim.robot import (
     block_yaw,
+    get_goal_marker_xy,
     get_state_6d,
     load_model,
     move_joints_smooth,
@@ -84,7 +85,7 @@ def main():
         else:
             goal_xy = np.array([0.55, 0.0], dtype=np.float32)
 
-    set_goal_marker(model, goal_xy, visible=True)
+    set_goal_marker(model, data, goal_xy, visible=True)
     set_workspace_bounds_visible(model, visible=True)
     mujoco.mj_forward(model, data)
 
@@ -94,7 +95,7 @@ def main():
 
     print(f"Device: {device} | Start block: ({bx:.3f}, {by:.3f}) | Goal: ({goal_xy[0]:.3f}, {goal_xy[1]:.3f})")
     if viewer is not None:
-        print("TIP: Double-click the red block and Ctrl + right-drag to perturb it live!")
+        print("TIP: Double-click the red block or green disk and Ctrl + right-drag to move them live!")
 
     try:
         # Lower gripper smoothly to a safe start position at pushing height
@@ -122,6 +123,15 @@ def main():
 
             state_np = get_state_6d(model, data)
             block_xy = state_np[2:4]
+
+            live_goal = get_goal_marker_xy(model, data, clamp_to_table=True)
+            if np.linalg.norm(live_goal - goal_xy) > 0.005:
+                goal_xy = live_goal
+                cost_fn = make_position_push_cost(goal_xy)
+                planner.reset()
+                reached = False
+                print(f"  [!] Goal marker moved to ({goal_xy[0]:.3f}, {goal_xy[1]:.3f}) -> replanning!")
+
             dist = float(np.linalg.norm(block_xy - goal_xy))
 
             # Optional scripted perturbation
@@ -158,7 +168,7 @@ def main():
                     planner.reset()
                 if args.headless:
                     break
-                # Stay alive in interactive viewer waiting for the user to drag the block
+                # Stay alive in interactive viewer waiting for the user to drag block or goal
                 prev_pred_block = block_xy.copy()
                 for _ in range(25):
                     mujoco.mj_step(model, data)
@@ -168,6 +178,8 @@ def main():
                     if step_counter[0] % 8 == 0:
                         viewer.sync()
                         time.sleep(8 * model.opt.timestep)
+                    if np.linalg.norm(get_goal_marker_xy(model, data, clamp_to_table=True) - goal_xy) > 0.005:
+                        break
                 continue
 
             # Plan next action sequence with CEM

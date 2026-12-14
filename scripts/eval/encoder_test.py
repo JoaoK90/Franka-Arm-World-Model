@@ -108,7 +108,7 @@ def render_pose(model, data, renderer, q_arm, bx, by, byaw=0.0, goal_xy=None):
     data.ctrl[7] = 0
     data.qpos[7:9] = [0.0, 0.0]
     set_block_pose(model, data, bx, by, byaw)
-    set_goal_marker(model, goal_xy, visible=goal_xy is not None, alpha=0.85)
+    set_goal_marker(model, data, goal_xy, visible=goal_xy is not None, alpha=0.85)
 
     mujoco.mj_forward(model, data)
     renderer.update_scene(data, camera="overhead")

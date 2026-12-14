@@ -17,7 +17,7 @@ import numpy as np
 
 from sim.config import N_ACTIONS, TIP_Z
 from sim.policy import run_episode
-from sim.robot import load_model
+from sim.robot import load_model, set_workspace_bounds_visible
 
 
 def main():
@@ -28,6 +28,8 @@ def main():
     args = parser.parse_args()
 
     model = load_model()
+    if not args.headless:
+        set_workspace_bounds_visible(model, visible=True)
     ep = run_episode(
         model,
         seed=args.seed,
