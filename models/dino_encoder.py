@@ -3,6 +3,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from models.device import get_device
 from sim.config import IMG_SIZE, OVERHEAD_CROP
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -29,11 +30,11 @@ def crop_and_resize_batch(images_uint8, crop=OVERHEAD_CROP, img_size=IMG_SIZE, d
 class DinoEncoder(nn.Module):
     """Frozen DINOv2 ViT extracting spatial patch tokens (optionally pooled to e.g. 8x8)."""
 
-    def __init__(self, model_name="dinov2_vits14", pool_grid=None, device="cuda"):
+    def __init__(self, model_name="dinov2_vits14", pool_grid=None, device=None):
         super().__init__()
         self.model_name = model_name
         self.pool_grid = pool_grid
-        self.device = torch.device(device)
+        self.device = get_device(device)
 
         self.backbone = torch.hub.load("facebookresearch/dinov2", model_name, verbose=False)
         self.backbone.eval().to(self.device)

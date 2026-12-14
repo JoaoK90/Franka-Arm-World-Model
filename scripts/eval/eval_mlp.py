@@ -24,6 +24,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
+from models.device import get_device
 from models.mlp_wm import MLPWorldModel, episode_to_arrays
 from sim.config import DATA_DIR, RENDERS_DIR, X_RANGE, Y_RANGE
 
@@ -83,9 +84,10 @@ def main():
     parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "mlp_wm.pt")
     parser.add_argument("--data", type=Path, default=DATA_DIR / "pos_dataset")
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "mlp_rollouts.png")
+    parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device(args.device)
     model, meta = MLPWorldModel.load_checkpoint(args.ckpt, device=device)
     test_names = meta.get("test_episodes", [])
     if not test_names:

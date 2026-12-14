@@ -17,6 +17,7 @@ Franka-Arm-World-Model/
 │   ├── policy.py              # Mixed pushing policy and episode runner
 │   └── utils.py               # PNG image writer
 ├── models/                    # World model architectures and encoders
+│   ├── device.py              # Torch device selection (CUDA → Apple MPS → CPU)
 │   ├── mlp_wm.py              # Residual MLP world model on 6D tabletop states
 │   └── dino_encoder.py        # Frozen DINOv2 ViT-S/14 encoder and preprocessing
 ├── planning/                  # Trajectory optimizers
@@ -57,14 +58,18 @@ uv venv --python 3.12
 # Linux / macOS:
 # source .venv/bin/activate
 
-# Install PyTorch with CUDA first for GPU acceleration:
+# Optional: For NVIDIA GPU, install PyTorch with CUDA:
 uv pip install torch --index-url https://download.pytorch.org/whl/cu124
+
+# Install dependencies
 uv pip install -r requirements.txt
 ```
 
 ## Quick Start
 
 ```bash
+# Note: For macOS, replace `python` with `mjpython` for scripts that open a live viewer window.
+
 # 1. Inspect the 3D scene and scripted demos
 python scripts/demos/view_scene.py
 python scripts/demos/move_demo.py

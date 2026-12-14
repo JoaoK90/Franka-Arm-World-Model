@@ -26,6 +26,7 @@ import mujoco
 import numpy as np
 import torch
 
+from models.device import get_device
 from models.mlp_wm import MLPWorldModel
 from planning.cem import CEMPlanner, make_position_push_cost
 from sim.config import (
@@ -173,9 +174,10 @@ def main():
     parser.add_argument("--trials", type=int, default=30, help="number of random start/goal tasks")
     parser.add_argument("--max-steps", type=int, default=60)
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "cem_eval.png")
+    parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device(args.device)
     wm, _ = MLPWorldModel.load_checkpoint(args.ckpt, device=device)
     model = load_model()
     planner = CEMPlanner(horizon=10, num_samples=512, num_elites=32, num_iters=5, device=device)

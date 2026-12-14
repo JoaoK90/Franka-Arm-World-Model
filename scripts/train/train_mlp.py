@@ -25,6 +25,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, TensorDataset
 
+from models.device import get_device
 from models.mlp_wm import MLPWorldModel, episode_to_arrays
 from sim.config import DATA_DIR, RENDERS_DIR
 
@@ -146,11 +147,12 @@ def main():
     parser.add_argument("--rollout-steps", type=int, default=3)
     parser.add_argument("--rollout-weight", type=float, default=0.5)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
 
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device(args.device)
     print(f"Training MLPWorldModel on {device}")
 
     episodes = load_episodes(args.data)

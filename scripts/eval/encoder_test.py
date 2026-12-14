@@ -29,6 +29,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from models.device import get_device
 from models.dino_encoder import DinoEncoder
 from sim.config import (
     BLOCK_INIT_X,
@@ -71,8 +72,9 @@ class ConvProbe(nn.Module):
         return self.head(h)
 
 
-def fit_conv_probe(feats_train, y_train, feats_test, y_test, device="cuda", steps=400):
+def fit_conv_probe(feats_train, y_train, feats_test, y_test, device=None, steps=400):
     """Train ConvProbe on (N, G*G, D) patch tokens and return test RMSE (cm) + predictions."""
+    device = get_device(device)
     n_tokens, embed_dim = feats_train.shape[1], feats_train.shape[2]
 
     y_mean = y_train.mean(axis=0, keepdims=True)
@@ -316,9 +318,10 @@ def main():
     parser.add_argument("--model", type=str, default="dinov2_vits14")
     parser.add_argument("--n-probe", type=int, default=2000)
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "encoder_test.png")
+    parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = get_device(args.device)
     print(f"Running Encoder Test ({args.model}) with Green Goal Disk on {device}")
 
     model = load_model()

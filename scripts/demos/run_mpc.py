@@ -24,6 +24,7 @@ import mujoco.viewer
 import numpy as np
 import torch
 
+from models.device import get_device
 from models.mlp_wm import MLPWorldModel
 from planning.cem import CEMPlanner, make_position_push_cost
 from sim.config import ACTION_DT, BLOCK_INIT_X, BLOCK_INIT_Y, MOVE_FRAC, TIP_Z, X_RANGE, Y_RANGE
@@ -50,9 +51,10 @@ def main():
     parser.add_argument("--samples", type=int, default=512)
     parser.add_argument("--perturb-step", type=int, default=None, help="teleport block at this step")
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device(args.device)
     wm, _ = MLPWorldModel.load_checkpoint(args.ckpt, device=device)
     planner = CEMPlanner(
         horizon=args.horizon,
