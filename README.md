@@ -15,6 +15,7 @@ Franka-Arm-World-Model/
 │   ├── config.py              # Paths, physical conventions, and camera crop settings
 │   ├── robot.py               # Scene loader, IK solver, state helpers, smooth control
 │   ├── policy.py              # Mixed pushing policy and episode runner
+│   ├── camera.py              # Dataset cameras: rendering, crop + resize, point projection
 │   └── utils.py               # PNG image writer
 ├── models/                    # World model architectures and encoders
 │   ├── device.py              # Torch device selection (CUDA → Apple MPS → CPU)
@@ -32,7 +33,9 @@ Franka-Arm-World-Model/
 │   │   └── generate_renders.py
 │   ├── data/                  # Dataset collection and validation
 │   │   ├── collect_positions.py
-│   │   └── check_dataset.py
+│   │   ├── check_dataset.py
+│   │   ├── collect_images.py
+│   │   └── check_images.py
 │   ├── train/                 # Training scripts
 │   │   └── train_mlp.py
 │   └── eval/                  # Evaluation benchmarks
@@ -83,6 +86,12 @@ python scripts/demos/generate_renders.py
 python scripts/data/collect_positions.py --episodes 1000
 python scripts/data/check_dataset.py
 
+# 3b. Collect and validate the two-view image dataset (pilot first; the full run takes ~20 min)
+python scripts/data/collect_images.py --episodes 50 --out data/img_pilot
+python scripts/data/check_images.py --dir data/img_pilot --gifs 5
+python scripts/data/collect_images.py --episodes 1000
+python scripts/data/check_images.py
+
 # 4. Train and evaluate the position-based MLP world model
 python scripts/train/train_mlp.py
 python scripts/eval/eval_mlp.py
@@ -101,5 +110,6 @@ python scripts/eval/encoder_test.py
 - **Workspace:** `x ∈ [0.35, 0.75] m`, `y ∈ [-0.22, 0.22] m`.
 - **Gripper:** closed, pointing down at height `z = 0.025 m`.
 - **Action:** 2D Cartesian delta `(dx, dy)` clipped to `±0.025 m`, executed over `0.3 s`.
-- **Cameras:** `overhead` (`640×480` dataset camera) and `front` (side visualization).
+- **Cameras:** `overhead` (lab-like top view, crop `(130:410, 180:460)`) and `front` (side view, crop `(189:419, 258:488)`), both rendered at `640×480` (`DATASET_CAMERAS`).
+- **Image dataset:** `data/img_dataset/ep_XXXX.npz` holds the position fields plus `images_overhead` and `images_front` (`(T+1, 224, 224, 3)` uint8, frame `t` shows state `t`). It uses the same seeds as the position dataset, so the trajectories are identical. Frames are already cropped: encode them with `DinoEncoder.encode_images(images, crop=None)`. While pushing, the arm hides most of the block in the overhead view (median 10% visible) but rarely in the front view (median 97%); the two views often cover each other's occlusions.
 - **Vision pipeline:** `dinov2_vits14` on workspace crop `(130:410, 180:460)` resized to `224×224`, pooled to an `8×8` token grid (`64 × 384`); green goal marker radius `0.038 m`.
