@@ -17,7 +17,8 @@ Franka-Arm-World-Model/
 │   ├── policy.py              # Mixed pushing policy and single-episode runner
 │   └── utils.py               # Lightweight PNG writer
 ├── models/                    # World model architectures
-│   └── mlp_wm.py              # Position-based residual MLP world model
+│   ├── mlp_wm.py              # Position-based residual MLP world model
+│   └── dino_encoder.py        # Frozen DINOv2 ViT-S/14 visual encoder & crop preprocessing
 ├── planning/                  # Trajectory optimizers (CEM + MPC)
 │   └── cem.py                 # Model-agnostic vectorized CEM planner
 ├── scripts/                   # Runnable CLI scripts
@@ -35,7 +36,8 @@ Franka-Arm-World-Model/
 │   │   └── train_mlp.py
 │   └── eval/                  # Model and planner evaluation
 │       ├── eval_mlp.py
-│       └── eval_cem.py
+│       ├── eval_cem.py
+│       └── encoder_test.py
 ├── docs/                      # Roadmap and diagrams
 ├── data/                      # (gitignored) Collected datasets
 ├── checkpoints/               # (gitignored) Trained model weights
@@ -83,6 +85,9 @@ python scripts/eval/eval_mlp.py
 # 5. Run live closed-loop CEM + MPC demo (drag the red block with Ctrl + right-drag!)
 python scripts/demos/run_mpc.py
 python scripts/eval/eval_cem.py
+
+# 6. Run the DINOv2 encoder test
+python scripts/eval/encoder_test.py
 ```
 
 ## Shared Simulation Conventions (`sim/config.py`)

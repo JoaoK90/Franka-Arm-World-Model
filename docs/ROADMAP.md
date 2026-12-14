@@ -24,5 +24,5 @@ The dashed hexagons in the middle are side tasks anyone can pick up at any time.
 ### Side tasks
 - [x] **Planner dry run** — Covered directly by validating `CEMPlanner` on the position MLP
 - [ ] **DINO-WM codebase** — Data format and training setup
-- [ ] **Encoder test** — Features vs. block shift
+- [x] **Encoder test** — `dinov2_vits14` + workspace crop (`280×280 → 224×224`) + `8×8` pooling (64 tokens) via `scripts/eval/encoder_test.py` (`Spear=0.992`, `d10/d5=2.24`, `EERMSE=0.94 cm`, `GoalRMS=3.48 cm`, `BlkRMSE=3.72 cm` on 2k images with green goal disk and arm occlusions)
 - [ ] **Eval and video tools** — Metrics and GIFs

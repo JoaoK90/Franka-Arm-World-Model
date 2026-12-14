@@ -28,3 +28,10 @@ Y_RANGE = (-0.22, 0.22)    # safe workspace Y bounds (meters)
 BLOCK_INIT_X = (0.42, 0.68)
 BLOCK_INIT_Y = (-0.15, 0.15)
 PUSH_PROB = 0.85           # probability of a scripted noisy push vs. smooth random walk
+
+# Overhead camera & vision preprocessing
+CAM_WIDTH = 640
+CAM_HEIGHT = 480
+OVERHEAD_CROP = (130, 410, 180, 460)  # (y0, y1, x0, x1) 280x280 square around workspace
+IMG_SIZE = 224
+PARK_XY = (0.36, -0.20)               # fixed arm parking spot at workspace edge for goal images
