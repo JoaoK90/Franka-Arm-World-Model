@@ -29,9 +29,15 @@ BLOCK_INIT_X = (0.42, 0.68)
 BLOCK_INIT_Y = (-0.15, 0.15)
 PUSH_PROB = 0.85           # probability of a scripted push vs. random walk
 
-# Overhead camera & vision preprocessing
+# Cameras & vision preprocessing
 CAM_WIDTH = 640
 CAM_HEIGHT = 480
 OVERHEAD_CROP = (130, 410, 180, 460)  # (y0, y1, x0, x1) square workspace crop
+FRONT_CROP = (189, 419, 258, 488)     # (y0, y1, x0, x1) square workspace crop of the side camera
 IMG_SIZE = 224
 PARK_XY = (0.36, -0.20)               # fixed arm parking position for goal images
+
+# Image dataset views: camera name -> crop of the 640x480 render (resized to IMG_SIZE).
+# "overhead" matches the lab mount, but the arm hides the block in most pushing frames;
+# "front" sees the block in almost every frame, but compresses depth (y) about 2x.
+DATASET_CAMERAS = {"overhead": OVERHEAD_CROP, "front": FRONT_CROP}

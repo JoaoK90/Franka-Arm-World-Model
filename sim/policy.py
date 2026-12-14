@@ -135,6 +135,7 @@ def run_episode(
     push_prob=PUSH_PROB,
     show_viewer=False,
     verbose=False,
+    frame_fn=None,
 ):
     """Run one pushing episode and return recorded states and clipped actions.
 
@@ -146,6 +147,10 @@ def run_episode(
         qpos_arm:  (T + 1, 7) arm joint angles (rad)
         actions:   (T, 2)     clipped executed actions: ee_target[t + 1] - ee_target[t]
         seed:      int64 scalar
+
+    If `frame_fn(data) -> {camera: image}` is given (e.g. `sim.camera.CameraRig.capture`), it is
+    called at s_0 and after every action, adding `images_<camera>`: (T + 1, H, W, 3) uint8 arrays
+    where frame t shows state t. Rendering does not change the simulation.
     """
     rng = np.random.default_rng(seed=seed)
     data = mujoco.MjData(model)
@@ -182,6 +187,7 @@ def run_episode(
         block_yaw_list = [block_yaw(model, data)]
         qpos_arm_list = [data.qpos[:7].copy()]
         actions_list = []
+        frames = [frame_fn(data)] if frame_fn is not None else None
 
         policy = MixedPolicy(rng, push_prob=push_prob)
 
@@ -206,6 +212,8 @@ def run_episode(
             block_pos_list.append(cur_block)
             block_yaw_list.append(block_yaw(model, data))
             qpos_arm_list.append(data.qpos[:7].copy())
+            if frames is not None:
+                frames.append(frame_fn(data))
 
             if verbose and k % 10 == 0:
                 err = np.linalg.norm(cur_ee - target)
@@ -230,7 +238,7 @@ def run_episode(
         if viewer is not None and viewer.is_running():
             viewer.close()
 
-    return {
+    episode = {
         "ee_pos": np.asarray(ee_pos_list, dtype=np.float32),
         "ee_target": np.asarray(ee_target_list, dtype=np.float32),
         "block_pos": np.asarray(block_pos_list, dtype=np.float32),
@@ -239,3 +247,7 @@ def run_episode(
         "actions": np.asarray(actions_list, dtype=np.float32),
         "seed": np.int64(seed),
     }
+    if frames is not None:
+        for name in frames[0]:
+            episode[f"images_{name}"] = np.stack([frame[name] for frame in frames])
+    return episode
