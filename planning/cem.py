@@ -95,9 +95,8 @@ class CEMPlanner:
 def make_position_push_cost(goal_xy, ee_shaping=0.15, action_reg=0.01):
     """Build a cost function for 2D pushing on 6D states [ee_x, ee_y, bx, by, cos, sin].
 
-    Primary cost: final + intermediate distance from block to `goal_xy`.
-    Small shaping term: guides the gripper behind the block (along goal -> block)
-    when the gripper is far from contact, breaking flat-cost ties cleanly.
+    Combines block-to-goal distance, a workspace boundary penalty, action
+    regularization, and a small shaping term guiding the gripper behind the block.
     """
     goal_t = torch.as_tensor(goal_xy, dtype=torch.float32)
 

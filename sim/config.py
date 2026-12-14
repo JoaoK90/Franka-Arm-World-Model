@@ -10,7 +10,7 @@ DATA_DIR = ROOT_DIR / "data"
 RENDERS_DIR = ROOT_DIR / "renders"
 
 # Robot kinematics
-TIP_OFFSET = np.array([0.0, 0.0, 0.1034], dtype=float)  # from "hand" body to between fingertips
+TIP_OFFSET = np.array([0.0, 0.0, 0.1034], dtype=float)
 GRIPPER_DOWN = np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1]], dtype=float)
 ARM_BODIES = frozenset({
     "link0", "link1", "link2", "link3", "link4", "link5", "link6", "link7",
@@ -19,19 +19,19 @@ ARM_BODIES = frozenset({
 
 # Pushing task conventions
 N_ACTIONS = 50             # max actions per episode
-ACTION_DT = 0.3            # seconds per action (0.15 s smooth ramp + 0.15 s hold)
+ACTION_DT = 0.3            # seconds per action (ramp + hold)
 MOVE_FRAC = 0.5            # fraction of ACTION_DT spent ramping to target
-MAX_STEP = 0.025           # max 2D action per step in meters (2.5 cm)
-TIP_Z = 0.025              # gripper tip height above table (fingertips ~1.6 cm)
-X_RANGE = (0.35, 0.75)     # safe workspace X bounds (meters)
-Y_RANGE = (-0.22, 0.22)    # safe workspace Y bounds (meters)
+MAX_STEP = 0.025           # max 2D action per step in meters
+TIP_Z = 0.025              # gripper tip height above table (meters)
+X_RANGE = (0.35, 0.75)     # workspace X bounds (meters)
+Y_RANGE = (-0.22, 0.22)    # workspace Y bounds (meters)
 BLOCK_INIT_X = (0.42, 0.68)
 BLOCK_INIT_Y = (-0.15, 0.15)
-PUSH_PROB = 0.85           # probability of a scripted noisy push vs. smooth random walk
+PUSH_PROB = 0.85           # probability of a scripted push vs. random walk
 
 # Overhead camera & vision preprocessing
 CAM_WIDTH = 640
 CAM_HEIGHT = 480
-OVERHEAD_CROP = (130, 410, 180, 460)  # (y0, y1, x0, x1) 280x280 square around workspace
+OVERHEAD_CROP = (130, 410, 180, 460)  # (y0, y1, x0, x1) square workspace crop
 IMG_SIZE = 224
-PARK_XY = (0.36, -0.20)               # fixed arm parking spot at workspace edge for goal images
+PARK_XY = (0.36, -0.20)               # fixed arm parking position for goal images

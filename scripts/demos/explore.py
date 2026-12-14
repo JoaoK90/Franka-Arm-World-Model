@@ -1,4 +1,4 @@
-"""Run a single exploration episode (75% scripted noisy pushes, 25% smooth random walk).
+"""Run a single exploration episode (mixed pushing and random walk).
 
 Usage:
     python scripts/demos/explore.py               (opens a window, seed 0)

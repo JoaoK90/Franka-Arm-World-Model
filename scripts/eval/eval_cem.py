@@ -1,8 +1,8 @@
 """Benchmark CEM + MLP World Model on random start/goal pairs in MuJoCo.
 
-Compares 4 controllers on the exact same 50 random tasks (5-25 cm shifts, max 60 steps):
+Compares 4 controllers on the same random tasks (6-24 cm shifts, max 60 steps):
     1. Random actions (lower bound)
-    2. CEM Open-Loop (plan once every H steps without feedback)
+    2. CEM Open-Loop (replan every H steps without feedback)
     3. CEM + MPC Closed-Loop (replan every step)
     4. CEM + MPC Closed-Loop with mid-run perturbation (teleport block at step 15)
 
@@ -39,14 +39,7 @@ from sim.config import (
     X_RANGE,
     Y_RANGE,
 )
-from sim.robot import block_yaw, load_model, move_joints_smooth, set_block_pose, solve_ik, tip_position
-
-
-def get_state_6d(model, data):
-    ee = tip_position(model, data)[:2]
-    blk = data.body("red_block").xpos[:2]
-    yaw = block_yaw(model, data)
-    return np.array([ee[0], ee[1], blk[0], blk[1], np.cos(yaw), np.sin(yaw)], dtype=np.float32)
+from sim.robot import block_yaw, get_state_6d, load_model, move_joints_smooth, set_block_pose, solve_ik
 
 
 def sample_tasks(n_trials, seed=100):
@@ -103,8 +96,9 @@ def run_trial(model, wm, planner, task, mode="mpc", max_steps=60, perturb_step=N
 
         state_np = get_state_6d(model, data)
         block_xy = state_np[2:4]
-        if np.linalg.norm(block_xy - goal_xy) <= 0.020:
-            return True, float(np.linalg.norm(block_xy - goal_xy)), step, plan_times, np.asarray(block_traj)
+        dist = float(np.linalg.norm(block_xy - goal_xy))
+        if dist <= 0.020:
+            return True, dist, step, plan_times, np.asarray(block_traj)
 
         if prev_pred_block is not None and np.linalg.norm(block_xy - prev_pred_block) > 0.025:
             planner.reset()

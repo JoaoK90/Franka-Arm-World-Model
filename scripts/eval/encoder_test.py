@@ -2,7 +2,7 @@
 
 Measures (across crop/full-frame and 16x16 vs 8x8 token pooling):
     1. Cost curve monotonicity & non-flattening over 0-15 cm block shifts (Set A)
-    2. Spatial-softmax probe RMSE (cm) for red block, green goal disk, and gripper (Set B)
+    2. ConvProbe localization RMSE (cm) for red block, green goal disk, and gripper (Set B)
     3. Arm-distractor ratio: feature distance of 5 cm arm move vs 5 cm block move (Set C)
     4. Inference speed (ms/image)
 
@@ -42,7 +42,7 @@ from sim.config import (
     X_RANGE,
     Y_RANGE,
 )
-from sim.robot import load_model, set_block_pose, solve_ik
+from sim.robot import load_model, set_block_pose, set_goal_marker, solve_ik
 
 
 def spearman_corr(x, y):
@@ -55,11 +55,7 @@ def spearman_corr(x, y):
 
 
 class ConvProbe(nn.Module):
-    """Lightweight 1x1-bottleneck spatial probe: (B, G*G, D) -> (B, 2) world (x, y).
-
-    Projects each patch from 384 -> 16 dims, then maps the spatial grid directly
-    to (x, y) — no softmax saturation, fast and stable even on small datasets.
-    """
+    """1x1-bottleneck spatial probe mapping (B, G*G, D) patch tokens to (B, 2) world (x, y)."""
 
     def __init__(self, embed_dim, n_tokens, bottleneck=16):
         super().__init__()
@@ -75,7 +71,7 @@ class ConvProbe(nn.Module):
         return self.head(h)
 
 
-def fit_spatial_probe(feats_train, y_train, feats_test, y_test, device="cuda", steps=400):
+def fit_conv_probe(feats_train, y_train, feats_test, y_test, device="cuda", steps=400):
     """Train ConvProbe on (N, G*G, D) patch tokens and return test RMSE (cm) + predictions."""
     n_tokens, embed_dim = feats_train.shape[1], feats_train.shape[2]
 
@@ -112,13 +108,7 @@ def render_pose(model, data, renderer, q_arm, bx, by, byaw=0.0, goal_xy=None):
     data.ctrl[7] = 0
     data.qpos[7:9] = [0.0, 0.0]
     set_block_pose(model, data, bx, by, byaw)
-
-    site_id = model.site("goal_marker").id
-    if goal_xy is not None:
-        model.site_pos[site_id] = [goal_xy[0], goal_xy[1], 0.0015]
-        model.site_rgba[site_id, 3] = 0.85
-    else:
-        model.site_rgba[site_id, 3] = 0.0
+    set_goal_marker(model, goal_xy, visible=goal_xy is not None, alpha=0.85)
 
     mujoco.mj_forward(model, data)
     renderer.update_scene(data, camera="overhead")
@@ -236,16 +226,16 @@ def evaluate_config(encoder, crop, set_a, set_a_meta, set_b, set_b_block, set_b_
     arm_d5 = float(np.mean([np.mean((fc[i] - fc[0]) ** 2) for i in range(1, len(fc))]))
     arm_ratio = arm_d5 / max(mean_curve.get(5, 1e-8), 1e-8)
 
-    # 2. Spatial-softmax probes (Set B: 75% train / 25% test)
+    # 2. ConvProbes (Set B: 75% train / 25% test)
     n_train = int(0.75 * len(fb))
     dev = encoder.device
-    block_rmse, block_pred = fit_spatial_probe(
+    block_rmse, block_pred = fit_conv_probe(
         fb[:n_train], set_b_block[:n_train], fb[n_train:], set_b_block[n_train:], device=dev
     )
-    goal_rmse, goal_pred = fit_spatial_probe(
+    goal_rmse, goal_pred = fit_conv_probe(
         fb[:n_train], set_b_goal[:n_train], fb[n_train:], set_b_goal[n_train:], device=dev
     )
-    ee_rmse, _ = fit_spatial_probe(
+    ee_rmse, _ = fit_conv_probe(
         fb[:n_train], set_b_ee[:n_train], fb[n_train:], set_b_ee[n_train:], device=dev
     )
 
@@ -295,7 +285,7 @@ def plot_results(results, sample_img, out_path):
     axes[1, 0].axhline(1.0, color="black", linestyle="--", label="Target <= 1.0 cm")
     axes[1, 0].set_xticks(x)
     axes[1, 0].set_xticklabels(labels, rotation=12)
-    axes[1, 0].set_title("Spatial Probe RMSE (cm)")
+    axes[1, 0].set_title("ConvProbe RMSE (cm)")
     axes[1, 0].set_ylabel("RMSE (cm)")
     axes[1, 0].grid(axis="y", alpha=0.3)
     axes[1, 0].legend()
@@ -322,9 +312,9 @@ def plot_results(results, sample_img, out_path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Evaluate DINOv2 encoder + spatial probe with green goal disk.")
+    parser = argparse.ArgumentParser(description="Evaluate DINOv2 encoder + ConvProbe with green goal disk.")
     parser.add_argument("--model", type=str, default="dinov2_vits14")
-    parser.add_argument("--n-probe", type=int, default=500)
+    parser.add_argument("--n-probe", type=int, default=2000)
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "encoder_test.png")
     args = parser.parse_args()
 

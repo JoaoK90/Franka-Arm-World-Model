@@ -13,7 +13,7 @@ if str(ROOT) not in sys.path:
 import mujoco
 import numpy as np
 
-from sim.config import RENDERS_DIR
+from sim.config import CAM_HEIGHT, CAM_WIDTH, RENDERS_DIR
 from sim.robot import load_model
 from sim.utils import save_png
 
@@ -27,7 +27,7 @@ def main():
 
     out_dir = RENDERS_DIR / "cameras"
     out_dir.mkdir(parents=True, exist_ok=True)
-    with mujoco.Renderer(model, height=480, width=640) as renderer:
+    with mujoco.Renderer(model, height=CAM_HEIGHT, width=CAM_WIDTH) as renderer:
         for cam in ("overhead", "front"):
             renderer.update_scene(data, camera=cam)
             img = renderer.render()

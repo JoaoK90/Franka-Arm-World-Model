@@ -13,7 +13,7 @@ if str(ROOT) not in sys.path:
 import mujoco
 import numpy as np
 
-from sim.config import RENDERS_DIR
+from sim.config import CAM_HEIGHT, CAM_WIDTH, RENDERS_DIR
 from sim.robot import load_model, set_block_pose
 from sim.utils import save_png
 
@@ -33,7 +33,7 @@ def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     count = 0
 
-    with mujoco.Renderer(model, height=480, width=640) as renderer:
+    with mujoco.Renderer(model, height=CAM_HEIGHT, width=CAM_WIDTH) as renderer:
         for x in xs:
             for y in ys:
                 mujoco.mj_resetDataKeyframe(model, data, ready_key_id)

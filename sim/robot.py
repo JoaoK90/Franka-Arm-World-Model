@@ -41,6 +41,29 @@ def set_block_pose(model, data, x, y, yaw=0.0, z=0.02, body_name="red_block"):
     data.qpos[adr + 3 : adr + 7] = [np.cos(yaw / 2.0), 0.0, 0.0, np.sin(yaw / 2.0)]
 
 
+def get_state_6d(model, data, body_name="red_block"):
+    """Return 6D tabletop state [ee_x, ee_y, block_x, block_y, cos(yaw), sin(yaw)]."""
+    ee = tip_position(model, data)[:2]
+    blk = data.body(body_name).xpos[:2]
+    yaw = block_yaw(model, data, body_name=body_name)
+    return np.array([ee[0], ee[1], blk[0], blk[1], np.cos(yaw), np.sin(yaw)], dtype=np.float32)
+
+
+def set_goal_marker(model, goal_xy=None, visible=True, alpha=0.8):
+    """Position and toggle visibility of the goal_marker site."""
+    site_id = model.site("goal_marker").id
+    if goal_xy is not None:
+        model.site_pos[site_id] = [float(goal_xy[0]), float(goal_xy[1]), 0.0015]
+    model.site_rgba[site_id, 3] = alpha if visible else 0.0
+
+
+def set_workspace_bounds_visible(model, visible=True, alpha=0.65):
+    """Toggle visibility of the workspace boundary sites."""
+    a = alpha if visible else 0.0
+    for name in ("ws_x_min", "ws_x_max", "ws_y_min", "ws_y_max"):
+        model.site_rgba[model.site(name).id, 3] = a
+
+
 def solve_ik(model, data, target_pos, q_start, iters=200):
     """Damped least-squares IK for the 7 arm joints (3D position + gripper pointing down)."""
     hand_id = model.body("hand").id

@@ -27,26 +27,16 @@ import torch
 from models.mlp_wm import MLPWorldModel
 from planning.cem import CEMPlanner, make_position_push_cost
 from sim.config import ACTION_DT, BLOCK_INIT_X, BLOCK_INIT_Y, MOVE_FRAC, TIP_Z, X_RANGE, Y_RANGE
-from sim.robot import block_yaw, load_model, move_joints_smooth, set_block_pose, solve_ik, tip_position
-
-
-def get_state_6d(model, data):
-    ee = tip_position(model, data)[:2]
-    blk = data.body("red_block").xpos[:2]
-    yaw = block_yaw(model, data)
-    return np.array([ee[0], ee[1], blk[0], blk[1], np.cos(yaw), np.sin(yaw)], dtype=np.float32)
-
-
-def set_goal_marker(model, goal_xy, visible=True):
-    site_id = model.site("goal_marker").id
-    model.site_pos[site_id] = [goal_xy[0], goal_xy[1], 0.0015]
-    model.site_rgba[site_id, 3] = 0.75 if visible else 0.0
-
-
-def set_workspace_bounds_visible(model, visible=True):
-    alpha = 0.65 if visible else 0.0
-    for name in ("ws_x_min", "ws_x_max", "ws_y_min", "ws_y_max"):
-        model.site_rgba[model.site(name).id, 3] = alpha
+from sim.robot import (
+    block_yaw,
+    get_state_6d,
+    load_model,
+    move_joints_smooth,
+    set_block_pose,
+    set_goal_marker,
+    set_workspace_bounds_visible,
+    solve_ik,
+)
 
 
 def main():
@@ -155,15 +145,20 @@ def main():
                     planner.reset()
                     reached = False
 
-            # Check goal condition
-            if dist <= 0.020:
+            # Check goal condition with hysteresis (stay idle until block drifts > 3 cm)
+            if reached and dist > 0.030:
+                print(f"  [!] Block moved away from goal ({100 * dist:.1f} cm) -> replanning!")
+                reached = False
+                planner.reset()
+
+            if dist <= 0.020 or reached:
                 if not reached:
                     print(f"Step {step:2d}: GOAL REACHED! (dist={100 * dist:.2f} cm)")
                     reached = True
                     planner.reset()
                 if args.headless:
                     break
-                # Stay alive in interactive viewer waiting for the user to drag the block!
+                # Stay alive in interactive viewer waiting for the user to drag the block
                 prev_pred_block = block_xy.copy()
                 for _ in range(25):
                     mujoco.mj_step(model, data)
@@ -174,11 +169,6 @@ def main():
                         viewer.sync()
                         time.sleep(8 * model.opt.timestep)
                 continue
-
-            if reached and dist > 0.030:
-                print(f"  [!] Block moved away from goal ({100 * dist:.1f} cm) -> replanning!")
-                reached = False
-                planner.reset()
 
             # Plan next action sequence with CEM
             t0 = time.perf_counter()
