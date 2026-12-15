@@ -45,11 +45,12 @@ Franka-Arm-World-Model/
 │       ├── eval_mlp.py
 │       ├── eval_cem.py
 │       ├── encoder_test.py
-│       └── eval_dino_wm.py
+│       ├── eval_dino_wm.py
+│       └── eval_visual_mpc.py
 ├── docs/                      # Roadmap and architecture diagrams
-├── data/                      # (gitignored) Collected datasets
-├── checkpoints/               # (gitignored) Saved model weights
-├── renders/                   # (gitignored) Generated renders and plots
+├── data/                      # (gitignored) Collected datasets and tokens
+├── checkpoints/               # Trained weights: only the MLP baseline and the final DINO-WM are versioned
+├── renders/                   # Plots and renders of the reference runs
 ├── requirements.txt
 └── README.md
 ```
@@ -80,6 +81,8 @@ Each step is tagged:
 - **[check]** validates the previous step's output; recommended, but nothing reads its result.
 - **[optional]** viewers, renders and benchmarks; skip them to get to the next milestone faster.
 
+The repository ships the two trained models the later steps read, `checkpoints/mlp_pos5000_e100.pt` and `checkpoints/dino_wm_ms5k.pt`, so the training commands can be skipped. The datasets are not versioned: steps 3, 4 and the token encoding in step 8 rebuild them.
+
 On macOS, use `mjpython` instead of `python` for scripts that open a live viewer window.
 
 ```bash
@@ -96,11 +99,11 @@ python scripts/demos/generate_renders.py
 python scripts/data/collect_positions.py --episodes 5000      # [required]
 python scripts/data/check_dataset.py                          # [check]
 
-# 4. Image dataset from the front camera (same seeds, so same trajectories; ~3 min for 1,000 episodes)
+# 4. Image dataset from the front camera (same seeds, so same trajectories; ~3 min per 1,000 episodes, 2.4 GB)
 python scripts/data/collect_images.py --episodes 50 --out data/img_pilot   # [optional] pilot
 python scripts/data/check_images.py --dir data/img_pilot --gifs 5         # [optional] pilot
-python scripts/data/collect_images.py --episodes 1000         # [required]
-python scripts/data/check_images.py                           # [check]
+python scripts/data/collect_images.py --episodes 5000 --out data/img_dataset_5k   # [required]
+python scripts/data/check_images.py --dir data/img_dataset_5k                     # [check]
 
 # 5. Position-based MLP world model (the baseline DINO-WM is compared against)
 python scripts/train/train_mlp.py --epochs 100                # [required]
@@ -113,13 +116,22 @@ python scripts/eval/eval_cem.py
 python scripts/eval/eval_cem.py --suite hard --trials 50 --ee-shaping 0   # block-only cost, like the visual cost
 
 # 7. [optional] Evaluate the DINOv2 encoder (cost curve, probes, real frames)
-python scripts/eval/encoder_test.py --dataset data/img_dataset
+python scripts/eval/encoder_test.py --dataset data/img_dataset_5k --dataset-frames 30000
 
-# 8. DINO-WM: encode frames once, train the token predictor, compare with the MLP
-python scripts/data/encode_tokens.py                          # [required] ~1 min, ~1.5 GB
-python scripts/train/train_dino_wm.py                         # [required] ~20 min (30 epochs)
-python scripts/eval/eval_dino_wm.py                           # [check]
+# 8. DINO-WM: encode frames once, train the token predictor with the multi-step loss, compare with the MLP
+python scripts/data/encode_tokens.py --images data/img_dataset_5k --out data/token_dataset_5k   # [required] ~5 min, 7.1 GB
+python scripts/train/train_dino_wm.py --data data/token_dataset_5k --rollout-steps 3 --epochs 30 \
+    --out checkpoints/dino_wm_ms5k.pt --plot renders/dino_wm_ms5k_loss.png                     # [optional] ~5.5 h, weights shipped
+python scripts/eval/eval_dino_wm.py --ckpt checkpoints/dino_wm_ms5k.pt \
+    --data data/token_dataset_5k --plot renders/dino_wm_ms5k_eval.png                           # [check]
+
+# 9. [optional] Visual MPC: CEM over DINO-WM toward a goal image (experimental: no hard task solved yet)
+python scripts/eval/eval_visual_mpc.py --ckpt checkpoints/dino_wm_ms5k.pt --trials 10 --samples 256 --elites 24 --iters 3
 ```
+
+Training saves a checkpoint every 5 epochs (`<name>_eNNN.pt`) and can resume from one with `--init <checkpoint> --start-epoch <N+1>`. It pauses while the GPU is above 83 °C (`--max-gpu-temp`). The training time above was measured on a laptop RTX 5060 limited to 40 W (10.6 min per epoch).
+
+Reference results for `dino_wm_ms5k.pt` on the 375 test episodes: the block position read from predicted tokens is off by 0.79 cm after 3 steps and 1.20 cm after 10 steps (the MLP is off by 0.17 and 0.52 cm; copying the current frame by 2.39 and 5.79 cm). About 0.73 cm of that is the floor of the probe that reads the block position from tokens.
 
 ## Shared Conventions (`sim/config.py`)
 
@@ -128,5 +140,5 @@ python scripts/eval/eval_dino_wm.py                           # [check]
 - **Gripper:** closed, pointing down at height `z = 0.025 m`.
 - **Action:** 2D Cartesian delta `(dx, dy)` clipped to `±0.025 m`, executed over `0.3 s`.
 - **Cameras:** `front` (side view, crop `(189:419, 258:488)`) is the vision camera (`VISION_CAMERA`) used by the image dataset, the encoder and visual MPC. `overhead` (lab-like top view, crop `(130:410, 180:460)`) is kept for visualization only: while pushing, the arm hides most of the block from it. Both render at `640×480`.
-- **Image dataset:** `data/img_dataset/ep_XXXX.npz` holds the position fields plus `images_front` (`(T+1, 224, 224, 3)` uint8, frame `t` shows state `t`). It uses the same seeds as the position dataset, so the trajectories are identical. Frames are already cropped: encode them with `DinoEncoder.encode_images(images, crop=None)`. While pushing, the block stays visible from the front camera (median 96% of its pixels), but the side view compresses depth (`y`) about 2×.
+- **Image dataset:** `data/img_dataset_5k/ep_XXXX.npz` holds the position fields plus `images_front` (`(T+1, 224, 224, 3)` uint8, frame `t` shows state `t`). It uses the same seeds as the position dataset, so the trajectories are identical. Frames are already cropped: encode them with `DinoEncoder.encode_images(images, crop=None)`. While pushing, the block stays visible from the front camera (median 96% of its pixels), but the side view compresses depth (`y`) about 2×.
 - **Vision pipeline:** `dinov2_vits14` on the front-camera crop `(189:419, 258:488)` resized to `224×224`; pooled to an `8×8` token grid (`64 × 384`), which locates the block on real pushing frames to 1.02 cm RMSE (0.71 cm median), close to the full `16×16` grid (0.88 cm, 0.56 cm median) with a quarter of the tokens; green goal marker radius `0.038 m`.

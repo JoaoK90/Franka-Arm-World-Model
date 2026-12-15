@@ -12,10 +12,10 @@ venv/
 env/
 .conda/
 
-# Datasets, checkpoints, and ML logs
+# Datasets, checkpoints, and ML logs (data/ also holds run logs and helper scripts)
 /data/
 /datasets/
-/checkpoints/
+/checkpoints/*
 *.npz
 *.npy
 *.pt
@@ -25,8 +25,16 @@ wandb/
 runs/
 logs/
 
-# Generated renders and videos
+# Shared trained weights: the frozen MLP baseline and the final DINO-WM.
+# Intermediate (_eNNN), ablation and older checkpoints stay local.
+!/checkpoints/mlp_pos5000_e100.pt
+!/checkpoints/dino_wm_ms5k.pt
+
+# Generated renders and videos: keep only the final DINO-WM plots
 /renders/overhead/
+/renders/dino_wm*.png
+!/renders/dino_wm_ms5k_*.png
+/renders/visual_mpc_*.png
 
 # IDEs and OS files
 .vscode/

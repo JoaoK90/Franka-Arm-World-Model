@@ -152,6 +152,8 @@ def main():
     parser.add_argument("--data", type=Path, default=DATA_DIR / "token_dataset")
     parser.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "dino_wm.pt")
     parser.add_argument("--init", type=Path, default=None, help="start from this checkpoint's weights")
+    parser.add_argument("--start-epoch", type=int, default=1,
+                        help="resume: first epoch to run; the learning-rate schedule continues from there")
     parser.add_argument("--history", type=int, default=3)
     parser.add_argument("--depth", type=int, default=6)
     parser.add_argument("--d-model", type=int, default=384)
@@ -200,9 +202,12 @@ def main():
     model = TokenPredictor(n_tokens=tokens.shape[1], token_dim=tokens.shape[2], history=args.history,
                            d_model=args.d_model, depth=args.depth, heads=args.heads, dropout=args.dropout).to(device)
     model.set_normalizer(frames["token_mean"], frames["token_std"])
+    init_meta = {}
     if args.init:
-        model.load_state_dict(torch.load(args.init, map_location=device, weights_only=False)["state_dict"])
-        print(f"Initialized from {args.init}")
+        payload = torch.load(args.init, map_location=device, weights_only=False)
+        model.load_state_dict(payload["state_dict"])
+        init_meta = payload.get("meta", {})
+        print(f"Initialized from {args.init} (epoch {init_meta.get('epoch')})")
     n_params = sum(p.numel() for p in model.parameters())
     print(f"TokenPredictor: {n_params / 1e6:.1f}M parameters, history {args.history}, "
           f"rollout steps {args.rollout_steps} (weight {args.rollout_weight})")
@@ -210,9 +215,13 @@ def main():
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     steps_per_epoch = math.ceil(n_train / args.batch_size)
     total_steps = steps_per_epoch * args.epochs
-    sched = torch.optim.lr_scheduler.LambdaLR(
-        opt, lambda s: min(1.0, (s + 1) / args.warmup_steps) * 0.5 * (1 + math.cos(math.pi * min(s / total_steps, 1)))
-    )
+    offset = (args.start_epoch - 1) * steps_per_epoch
+
+    def lr_factor(s):
+        s += offset
+        return min(1.0, (s + 1) / args.warmup_steps) * 0.5 * (1 + math.cos(math.pi * min(s / total_steps, 1)))
+
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_factor)
     use_amp = device.type == "cuda"
     names = frames["ep_name"]
     base_meta = {
@@ -223,9 +232,11 @@ def main():
     }
 
     history = {k: [] for k in ("train", "val", "val_tf", "val_last", "val_copy", "val_roll")}
-    best_val, best_epoch, step = float("inf"), -1, 0
+    best_val, best_epoch, step = float("inf"), -1, offset
+    if args.start_epoch > 1 and "val_loss" in init_meta:  # keep the resumed run's best unless beaten
+        best_val, best_epoch = init_meta.get("best_val_loss", init_meta["val_loss"]), init_meta.get("epoch")
     t_train = time.time()
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(args.start_epoch, args.epochs + 1):
         te = time.time()
         perm = torch.randperm(n_train)
         run, run_tf, run_roll, n_run = 0.0, 0.0, 0.0, 0
@@ -249,7 +260,7 @@ def main():
             if args.max_gpu_temp and device.type == "cuda" and step % args.temp_check_every == 0:
                 t_train += cool_down(args.max_gpu_temp)
             if args.log_every and step % args.log_every == 0:
-                rate = step / (time.time() - t_train)
+                rate = (step - offset) / (time.time() - t_train)
                 print(f"  step {step}/{total_steps} | loss {run / n_run:.4f} (tf {run_tf / n_run:.4f}, "
                       f"rollout {run_roll / n_run:.4f}) | lr {sched.get_last_lr()[0]:.2e} | "
                       f"{rate:.1f} it/s | ETA {(total_steps - step) / rate / 3600:.1f} h | GPU {gpu_temperature()} C", flush=True)
@@ -273,7 +284,7 @@ def main():
     print(f"\nBest epoch {best_epoch}: val loss {best_val:.4f} -> {args.out}")
     args.plot.parent.mkdir(parents=True, exist_ok=True)
     fig, ax = plt.subplots(figsize=(8, 4.5))
-    ep = np.arange(1, args.epochs + 1)
+    ep = np.arange(args.start_epoch, args.epochs + 1)
     ax.plot(ep, history["train"], label="train (total)")
     ax.plot(ep, history["val"], label="val (total)")
     ax.plot(ep, history["val_last"], label="val next frame")
