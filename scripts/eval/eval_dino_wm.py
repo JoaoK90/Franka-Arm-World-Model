@@ -7,7 +7,9 @@ Block position error after K open-loop steps (true actions), from every start fr
     MLP         frozen position MLP rolled out from the true state
     copy        block assumed not to move
 The probe (encoder test's ConvProbe) is trained on the training episodes' real tokens. Results are also
-reported on starts where the block moves at least 5 mm within the horizon.
+reported on starts where the block moves at least 5 mm within the horizon, and on starts where it stays
+still (< 1 mm): there the predictor column is block motion the model imagines without contact, which a
+planner can exploit.
 
 Usage:
     python scripts/eval/eval_dino_wm.py
@@ -141,17 +143,19 @@ def main():
         rows[k] = {
             "dino": cm(pred_read[k], y), "floor": cm(true_read[k], y), "predictor": cm(pred_read[k], true_read[k]),
             "mlp": cm(mlp_rollout(mlp, frames, st, device), y), "copy": cm(y0, y), "moving": moving,
+            "still": np.linalg.norm(y - y0, axis=1) < 0.001,
             "lat_model": ((z_pred - z_true) ** 2).mean().item(), "lat_copy": ((z_copy - z_true) ** 2).mean().item(),
         }
 
-    for title, sel in (("all starts", None), ("block moves >= 5 mm within the horizon", "moving")):
+    for title, sel in (("all starts", None), ("block moves >= 5 mm within the horizon", "moving"),
+                       ("block still (< 1 mm) within the horizon", "still")):
         print(f"\n--- Block XY error after K steps, mean cm ({title}) ---")
         print(f"{'K':>3s} | {'DINO-WM':>8s} | {'probe floor':>11s} | {'predictor':>9s} | {'MLP':>6s} | "
               f"{'copy':>6s} | {'n':>5s}")
         print("-" * 66)
         for k in HORIZONS:
             r = rows[k]
-            m = r["moving"] if sel else np.ones(len(r["dino"]), bool)
+            m = r[sel] if sel else np.ones(len(r["dino"]), bool)
             print(f"{k:3d} | {r['dino'][m].mean():8.2f} | {r['floor'][m].mean():11.2f} | "
                   f"{r['predictor'][m].mean():9.2f} | {r['mlp'][m].mean():6.2f} | {r['copy'][m].mean():6.2f} | "
                   f"{m.sum():5d}")
