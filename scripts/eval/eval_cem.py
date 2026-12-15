@@ -17,6 +17,7 @@ Usage:
     python scripts/eval/eval_cem.py --trials 20
     python scripts/eval/eval_cem.py --suite hard --trials 50 --tol 0.01
     python scripts/eval/eval_cem.py --suite hard --trials 50 --ee-shaping 0
+    python scripts/eval/eval_cem.py --suite hard --trials 50 --ee-shaping 0 --samples 256 --elites 24 --iters 3
 """
 import argparse
 import sys
@@ -80,9 +81,9 @@ def sample_tasks(n_trials, seed=100, suite="standard"):
     return tasks
 
 
-def run_trial(model, wm, planner, task, mode="mpc", max_steps=60, perturb_step=None, seed=0, tol=0.020, ee_shaping=0.15):
-    (bx, by, byaw), goal_xy, perturb_xy = task
-    rng = np.random.default_rng(seed=seed)
+def start_task(model, task):
+    """Place the block and lower the gripper to its start point -> (data, gripper target xyz, joint config)."""
+    (bx, by, byaw), _, _ = task
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, model.key("ready").id)
     data.ctrl[7] = 0
@@ -97,6 +98,13 @@ def run_trial(model, wm, planner, task, mode="mpc", max_steps=60, perturb_step=N
     move_joints_smooth(model, data, q, 0.6, 0.7)
     q = solve_ik(model, data, target, q)
     move_joints_smooth(model, data, q, 0.6, 0.7)
+    return data, target, q
+
+
+def run_trial(model, wm, planner, task, mode="mpc", max_steps=60, perturb_step=None, seed=0, tol=0.020, ee_shaping=0.15):
+    _, goal_xy, perturb_xy = task
+    rng = np.random.default_rng(seed=seed)
+    data, target, q = start_task(model, task)
 
     planner.reset()
     cost_fn = make_position_push_cost(goal_xy, ee_shaping=ee_shaping)
@@ -196,6 +204,9 @@ def main():
         "--ee-shaping", type=float, default=0.15,
         help="weight of the cost term that pulls the gripper behind the block; 0 = block-only cost",
     )
+    parser.add_argument("--samples", type=int, default=512, help="CEM samples per iteration")
+    parser.add_argument("--elites", type=int, default=32)
+    parser.add_argument("--iters", type=int, default=5, help="CEM iterations per planning step")
     parser.add_argument("--plot", type=Path, default=None, help="default: renders/cem_eval[_hard].png")
     parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
@@ -203,7 +214,7 @@ def main():
     device = get_device(args.device)
     wm, _ = MLPWorldModel.load_checkpoint(args.ckpt, device=device)
     model = load_model()
-    planner = CEMPlanner(horizon=10, num_samples=512, num_elites=32, num_iters=5, device=device)
+    planner = CEMPlanner(horizon=10, num_samples=args.samples, num_elites=args.elites, num_iters=args.iters, device=device)
     tasks = sample_tasks(args.trials, seed=100, suite=args.suite)
     if args.plot is None:
         args.plot = RENDERS_DIR / ("cem_eval.png" if args.suite == "standard" else f"cem_eval_{args.suite}.png")

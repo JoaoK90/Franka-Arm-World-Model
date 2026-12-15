@@ -20,6 +20,7 @@ Franka-Arm-World-Model/
 ├── models/                    # World model architectures and encoders
 │   ├── device.py              # Torch device selection (CUDA → Apple MPS → CPU)
 │   ├── mlp_wm.py              # Residual MLP world model on 6D tabletop states
+│   ├── dino_wm.py             # DINO-WM token predictor (frame-causal transformer)
 │   └── dino_encoder.py        # Frozen DINOv2 ViT-S/14 encoder and preprocessing
 ├── planning/                  # Trajectory optimizers
 │   └── cem.py                 # Vectorized Cross-Entropy Method (CEM) planner
@@ -35,13 +36,16 @@ Franka-Arm-World-Model/
 │   │   ├── collect_positions.py
 │   │   ├── check_dataset.py
 │   │   ├── collect_images.py
-│   │   └── check_images.py
+│   │   ├── check_images.py
+│   │   └── encode_tokens.py
 │   ├── train/                 # Training scripts
-│   │   └── train_mlp.py
+│   │   ├── train_mlp.py
+│   │   └── train_dino_wm.py
 │   └── eval/                  # Evaluation benchmarks
 │       ├── eval_mlp.py
 │       ├── eval_cem.py
-│       └── encoder_test.py
+│       ├── encoder_test.py
+│       └── eval_dino_wm.py
 ├── docs/                      # Roadmap and architecture diagrams
 ├── data/                      # (gitignored) Collected datasets
 ├── checkpoints/               # (gitignored) Saved model weights
@@ -70,39 +74,51 @@ uv pip install -r requirements.txt
 
 ## Quick Start
 
-```bash
-# Note: For macOS, replace `python` with `mjpython` for scripts that open a live viewer window.
+Each step is tagged:
 
-# 1. Inspect the 3D scene and scripted demos
+- **[required]** produces a dataset or checkpoint that a later step reads.
+- **[check]** validates the previous step's output; recommended, but nothing reads its result.
+- **[optional]** viewers, renders and benchmarks; skip them to get to the next milestone faster.
+
+On macOS, use `mjpython` instead of `python` for scripts that open a live viewer window.
+
+```bash
+# 1. [optional] Inspect the 3D scene and scripted demos
 python scripts/demos/view_scene.py
 python scripts/demos/move_demo.py
 python scripts/demos/explore.py --seed 0
 
-# 2. Render camera views into renders/cameras/ and renders/overhead/
+# 2. [optional] Render camera views into renders/cameras/ and renders/overhead/
 python scripts/demos/render_cameras.py
 python scripts/demos/generate_renders.py
 
-# 3. Collect and validate the position dataset
-python scripts/data/collect_positions.py --episodes 1000
-python scripts/data/check_dataset.py
+# 3. Position dataset (5,000 episodes: it also defines the train/val/test split every model uses)
+python scripts/data/collect_positions.py --episodes 5000      # [required]
+python scripts/data/check_dataset.py                          # [check]
 
-# 3b. Collect and validate the image dataset from the front camera (pilot first; the full run takes ~3 min)
-python scripts/data/collect_images.py --episodes 50 --out data/img_pilot
-python scripts/data/check_images.py --dir data/img_pilot --gifs 5
-python scripts/data/collect_images.py --episodes 1000
-python scripts/data/check_images.py
+# 4. Image dataset from the front camera (same seeds, so same trajectories; ~3 min for 1,000 episodes)
+python scripts/data/collect_images.py --episodes 50 --out data/img_pilot   # [optional] pilot
+python scripts/data/check_images.py --dir data/img_pilot --gifs 5         # [optional] pilot
+python scripts/data/collect_images.py --episodes 1000         # [required]
+python scripts/data/check_images.py                           # [check]
 
-# 4. Train and evaluate the position-based MLP world model
-python scripts/train/train_mlp.py
-python scripts/eval/eval_mlp.py
+# 5. Position-based MLP world model (the baseline DINO-WM is compared against)
+python scripts/train/train_mlp.py --epochs 100                # [required]
+cp checkpoints/mlp_wm.pt checkpoints/mlp_pos5000_e100.pt      # [required] frozen baseline
+python scripts/eval/eval_mlp.py --ckpt checkpoints/mlp_pos5000_e100.pt   # [check]
 
-# 5. Run interactive closed-loop MPC and benchmark CEM
+# 6. [optional] CEM planner: live MPC and benchmarks
 python scripts/demos/run_mpc.py
 python scripts/eval/eval_cem.py
 python scripts/eval/eval_cem.py --suite hard --trials 50 --ee-shaping 0   # block-only cost, like the visual cost
 
-# 6. Evaluate the DINOv2 encoder pipeline
+# 7. [optional] Evaluate the DINOv2 encoder (cost curve, probes, real frames)
 python scripts/eval/encoder_test.py --dataset data/img_dataset
+
+# 8. DINO-WM: encode frames once, train the token predictor, compare with the MLP
+python scripts/data/encode_tokens.py                          # [required] ~1 min, ~1.5 GB
+python scripts/train/train_dino_wm.py                         # [required] ~20 min (30 epochs)
+python scripts/eval/eval_dino_wm.py                           # [check]
 ```
 
 ## Shared Conventions (`sim/config.py`)

@@ -1,0 +1,294 @@
+"""Train the DINO-WM token predictor on pre-encoded DINOv2 tokens (see scripts/data/encode_tokens.py).
+
+Every transition of every training episode is one sample: the history ending at frame t (padded at the
+episode start) with its actions, and the next frame at every real history position (teacher forcing).
+The loss is MSE on z-scored tokens.
+
+With --rollout-steps K > 1, each sample is also rolled out on the model's own predictions for frames
+t+2 .. t+K, and the mean MSE of those steps is added with weight --rollout-weight (the same recipe as the
+position MLP). The best epoch on the validation episodes (same total loss) is saved, plus a checkpoint
+every --save-every epochs; the oldest periodic checkpoints are deleted when the disk runs low.
+
+Tokens stay on the GPU when they fit comfortably, otherwise in RAM with one batch copied at a time.
+
+Usage:
+    python scripts/train/train_dino_wm.py
+    python scripts/train/train_dino_wm.py --rollout-steps 3 --epochs 40 --data data/token_dataset_5k
+"""
+import argparse
+import json
+import math
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+
+from models.device import get_device
+from models.dino_wm import TokenPredictor, history_window
+from sim.config import DATA_DIR, RENDERS_DIR
+
+
+def load_token_dataset(data_dir):
+    frames = dict(np.load(Path(data_dir) / "frames.npz"))
+    tokens = np.load(Path(data_dir) / "tokens.npy", mmap_mode="r")
+    return tokens, frames
+
+
+def build_windows(frames, split, history, rollout_steps=1):
+    """Windows for every transition of the episodes in `split`.
+
+    Returns history frames (W, H), history validity (W, H), future frames t+1 .. t+K (W, K) clipped to
+    the episode end, and future validity (W, K).
+    """
+    idx, valid, fut, fut_valid = [], [], [], []
+    for start, length, s in zip(frames["ep_start"], frames["ep_len"], frames["ep_split"]):
+        if s != split:
+            continue
+        for t in range(length - 1):
+            i, v = history_window(start, t, history)
+            f = t + 1 + np.arange(rollout_steps)
+            idx.append(i)
+            valid.append(v)
+            fut.append(start + np.minimum(f, length - 1))
+            fut_valid.append(f <= length - 1)
+    return tuple(torch.from_numpy(np.array(x)) for x in (idx, valid, fut, fut_valid))
+
+
+def take(tokens, ix, device):
+    """Gather frames from tokens (on GPU or in RAM) and return them on `device`."""
+    return tokens[ix.to(tokens.device)].to(device, non_blocking=True)
+
+
+def batch_loss(model, tokens, actions, batch, device, rollout_weight=0.5):
+    """Returns total loss, teacher-forcing loss, next-frame loss, copy baseline, rollout loss."""
+    idx, valid, fut, fut_valid = batch
+    valid = valid.to(device)
+    z = model.normalize(take(tokens, idx, device))
+    target = model.normalize(take(tokens, idx + 1, device))
+    a = actions[idx.to(device)] * valid[..., None]
+    pred = model(z, a)
+    per_pos = ((pred - target) ** 2).mean(dim=(-1, -2))  # (B, H)
+    tf_loss = (per_pos * valid).sum() / valid.sum()
+    copy_last = ((z[:, -1] - target[:, -1]) ** 2).mean()
+
+    roll = torch.zeros((), device=device)
+    n_roll = fut.shape[1] - 1
+    if n_roll > 0:
+        fut_d, fv = fut.to(device), fut_valid.to(device).float()
+        tgt = model.normalize(take(tokens, fut[:, 1:], device))  # frames t+2 .. t+K
+        z_h, a_h, nxt = z, a, pred[:, -1]
+        for k in range(1, n_roll + 1):
+            z_h = torch.cat([z_h[:, 1:], nxt[:, None]], dim=1)
+            a_h = torch.cat([a_h[:, 1:], actions[fut_d[:, k - 1]][:, None]], dim=1)  # action from frame t+k
+            nxt = model(z_h, a_h)[:, -1]
+            err = ((nxt - tgt[:, k - 1]) ** 2).mean(dim=(-1, -2))
+            roll = roll + (err * fv[:, k]).sum() / fv[:, k].sum().clamp(min=1.0)
+        roll = roll / n_roll
+    return tf_loss + rollout_weight * roll, tf_loss, per_pos[:, -1].mean(), copy_last, roll
+
+
+@torch.no_grad()
+def evaluate(model, tokens, actions, windows, device, rollout_weight, batch_size=256):
+    model.eval()
+    tot = np.zeros(5)
+    n = len(windows[0])
+    for i in range(0, n, batch_size):
+        batch = tuple(w[i : i + batch_size] for w in windows)
+        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            out = batch_loss(model, tokens, actions, batch, device, rollout_weight)
+        tot += np.array([o.item() for o in out]) * len(batch[0])
+    model.train()
+    return tot / n
+
+
+def gpu_temperature():
+    """GPU temperature in deg C from nvidia-smi, or None when unavailable."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10)
+        return float(out.stdout.strip().splitlines()[0])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def cool_down(max_temp, resume_margin=8.0):
+    """Pause while the GPU is at or above `max_temp`, until it is `resume_margin` degrees cooler."""
+    temp = gpu_temperature()
+    if temp is None or temp < max_temp:
+        return 0.0
+    t0 = time.time()
+    print(f"  GPU at {temp:.0f} C (limit {max_temp:.0f} C): pausing to cool down", flush=True)
+    while temp is not None and temp > max_temp - resume_margin:
+        time.sleep(15)
+        temp = gpu_temperature()
+    print(f"  resumed at {temp} C after {time.time() - t0:.0f} s", flush=True)
+    return time.time() - t0
+
+
+def save_periodic(model, out, epoch, meta, min_free_gb):
+    """Save a periodic checkpoint, deleting the oldest periodic ones while free disk is below the limit."""
+    old = sorted(out.parent.glob(f"{out.stem}_e*.pt"))
+    while old and shutil.disk_usage(out.parent).free < min_free_gb * 1e9:
+        print(f"  low disk: deleting {old[0].name}", flush=True)
+        old.pop(0).unlink()
+    path = out.with_name(f"{out.stem}_e{epoch:03d}.pt")
+    model.save_checkpoint(path, extra_meta=meta)
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Train the DINO-WM token predictor.")
+    parser.add_argument("--data", type=Path, default=DATA_DIR / "token_dataset")
+    parser.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "dino_wm.pt")
+    parser.add_argument("--init", type=Path, default=None, help="start from this checkpoint's weights")
+    parser.add_argument("--history", type=int, default=3)
+    parser.add_argument("--depth", type=int, default=6)
+    parser.add_argument("--d-model", type=int, default=384)
+    parser.add_argument("--heads", type=int, default=6)
+    parser.add_argument("--dropout", type=float, default=0.1)
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--weight-decay", type=float, default=0.05)
+    parser.add_argument("--warmup-steps", type=int, default=500)
+    parser.add_argument("--rollout-steps", type=int, default=1, help="1 = teacher forcing only")
+    parser.add_argument("--rollout-weight", type=float, default=0.5)
+    parser.add_argument("--save-every", type=int, default=5, help="periodic checkpoint every N epochs")
+    parser.add_argument("--min-free-gb", type=float, default=5.0, help="delete old periodic checkpoints below this")
+    parser.add_argument("--log-every", type=int, default=500, help="progress line every N steps")
+    parser.add_argument("--max-gpu-temp", type=float, default=83.0, help="pause training at this GPU temperature; 0 = off")
+    parser.add_argument("--temp-check-every", type=int, default=100, help="check the GPU temperature every N steps")
+    parser.add_argument("--tokens-on", choices=["auto", "gpu", "cpu"], default="auto")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "dino_wm_loss.png")
+    parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
+    args = parser.parse_args()
+
+    torch.manual_seed(args.seed)
+    np.random.seed(args.seed)
+    device = get_device(args.device)
+    info = json.loads((args.data / "info.json").read_text())
+    tokens_np, frames = load_token_dataset(args.data)
+
+    t0 = time.time()
+    on_gpu = device.type == "cuda" and (
+        args.tokens_on == "gpu"
+        or (args.tokens_on == "auto" and tokens_np.nbytes < 0.35 * torch.cuda.get_device_properties(0).total_memory)
+    )
+    tokens = torch.from_numpy(np.ascontiguousarray(tokens_np))  # fp16, all frames
+    if on_gpu:
+        tokens = tokens.to(device)
+    actions = torch.from_numpy(frames["actions"]).to(device)
+    train_w = build_windows(frames, "train", args.history, args.rollout_steps)
+    val_w = build_windows(frames, "val", args.history, args.rollout_steps)
+    n_train = len(train_w[0])
+    print(f"Tokens {tuple(tokens.shape)} ({tokens_np.nbytes / 1e9:.1f} GB) in {'GPU' if on_gpu else 'RAM'} "
+          f"({time.time() - t0:.0f} s) | windows: train={n_train}, val={len(val_w[0])} | "
+          f"encoder {info['encoder']} {info['grid']}x{info['grid']}")
+
+    model = TokenPredictor(n_tokens=tokens.shape[1], token_dim=tokens.shape[2], history=args.history,
+                           d_model=args.d_model, depth=args.depth, heads=args.heads, dropout=args.dropout).to(device)
+    model.set_normalizer(frames["token_mean"], frames["token_std"])
+    if args.init:
+        model.load_state_dict(torch.load(args.init, map_location=device, weights_only=False)["state_dict"])
+        print(f"Initialized from {args.init}")
+    n_params = sum(p.numel() for p in model.parameters())
+    print(f"TokenPredictor: {n_params / 1e6:.1f}M parameters, history {args.history}, "
+          f"rollout steps {args.rollout_steps} (weight {args.rollout_weight})")
+
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    steps_per_epoch = math.ceil(n_train / args.batch_size)
+    total_steps = steps_per_epoch * args.epochs
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: min(1.0, (s + 1) / args.warmup_steps) * 0.5 * (1 + math.cos(math.pi * min(s / total_steps, 1)))
+    )
+    use_amp = device.type == "cuda"
+    names = frames["ep_name"]
+    base_meta = {
+        "data_dir": str(args.data), "encoder": info["encoder"], "grid": info["grid"],
+        "rollout_steps": args.rollout_steps, "rollout_weight": args.rollout_weight,
+        "test_episodes": [str(n) for n, s in zip(names, frames["ep_split"]) if s == "test"],
+        "args": {k: str(v) for k, v in vars(args).items()},
+    }
+
+    history = {k: [] for k in ("train", "val", "val_tf", "val_last", "val_copy", "val_roll")}
+    best_val, best_epoch, step = float("inf"), -1, 0
+    t_train = time.time()
+    for epoch in range(1, args.epochs + 1):
+        te = time.time()
+        perm = torch.randperm(n_train)
+        run, run_tf, run_roll, n_run = 0.0, 0.0, 0.0, 0
+        for i in range(0, n_train, args.batch_size):
+            b = perm[i : i + args.batch_size]
+            batch = tuple(w[b] for w in train_w)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
+                loss, tf_loss, _, _, roll = batch_loss(model, tokens, actions, batch, device, args.rollout_weight)
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"Non-finite loss at epoch {epoch}, step {step}")
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            sched.step()
+            step += 1
+            run += loss.item() * len(b)
+            run_tf += tf_loss.item() * len(b)
+            run_roll += roll.item() * len(b)
+            n_run += len(b)
+            if args.max_gpu_temp and device.type == "cuda" and step % args.temp_check_every == 0:
+                t_train += cool_down(args.max_gpu_temp)
+            if args.log_every and step % args.log_every == 0:
+                rate = step / (time.time() - t_train)
+                print(f"  step {step}/{total_steps} | loss {run / n_run:.4f} (tf {run_tf / n_run:.4f}, "
+                      f"rollout {run_roll / n_run:.4f}) | lr {sched.get_last_lr()[0]:.2e} | "
+                      f"{rate:.1f} it/s | ETA {(total_steps - step) / rate / 3600:.1f} h | GPU {gpu_temperature()} C", flush=True)
+        train_loss = run / n_run
+        val = evaluate(model, tokens, actions, val_w, device, args.rollout_weight)
+        for k, v in zip(history, (train_loss, *val)):
+            history[k].append(v)
+        val_loss, val_tf, val_last, val_copy, val_roll = val
+
+        meta = {**base_meta, "epoch": epoch, "val_loss": val_loss, "val_copy_loss": val_copy}
+        improved = val_loss < best_val
+        if improved:
+            best_val, best_epoch = val_loss, epoch
+            model.save_checkpoint(args.out, extra_meta={**meta, "best_epoch": epoch, "best_val_loss": val_loss})
+        if args.save_every and epoch % args.save_every == 0:
+            save_periodic(model, args.out, epoch, meta, args.min_free_gb)
+        print(f"Epoch {epoch:3d}/{args.epochs} | train {train_loss:.4f} | val {val_loss:.4f} "
+              f"(next frame {val_last:.4f}, copy {val_copy:.4f}, rollout {val_roll:.4f}) | "
+              f"{(time.time() - te) / 60:4.1f} min{'  *' if improved else ''}", flush=True)
+
+    print(f"\nBest epoch {best_epoch}: val loss {best_val:.4f} -> {args.out}")
+    args.plot.parent.mkdir(parents=True, exist_ok=True)
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    ep = np.arange(1, args.epochs + 1)
+    ax.plot(ep, history["train"], label="train (total)")
+    ax.plot(ep, history["val"], label="val (total)")
+    ax.plot(ep, history["val_last"], label="val next frame")
+    if args.rollout_steps > 1:
+        ax.plot(ep, history["val_roll"], label=f"val rollout (steps 2-{args.rollout_steps})")
+    ax.plot(ep, history["val_copy"], "--", color="gray", label="val copy baseline (next frame)")
+    ax.set_xlabel("epoch")
+    ax.set_ylabel("MSE on z-scored tokens")
+    ax.set_yscale("log")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(args.plot, dpi=150)
+    print(f"Saved loss curves: {args.plot}")
+
+
+if __name__ == "__main__":
+    main()
