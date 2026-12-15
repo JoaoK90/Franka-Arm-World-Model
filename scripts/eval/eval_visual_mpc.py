@@ -22,8 +22,9 @@ Usage:
 Costs (--cost):
     token     MSE between imagined tokens and the goal image's tokens (default)
     weighted  the same MSE, weighted toward the tokens where the block is and where it must go
-    probe     block position read from imagined tokens by a probe, compared with the goal position;
-              a diagnostic that separates the world model's quality from the image cost's
+    probe     the position MLP's push cost on block and gripper positions that probes read from the
+              imagined tokens: a diagnostic that separates the world model's quality from the image cost's
+              (--ee-shaping 0 keeps only the block term)
 """
 import argparse
 import sys
@@ -44,7 +45,7 @@ import torch
 from models.device import get_device
 from models.dino_encoder import DinoEncoder
 from models.dino_wm import TokenPredictor
-from planning.cem import CEMPlanner
+from planning.cem import CEMPlanner, make_position_push_cost
 from scripts.eval.eval_cem import sample_tasks, start_task
 from sim.camera import CameraRig
 from sim.config import ACTION_DT, RENDERS_DIR, TIP_Z, VISION_CAMERA, VISION_CROP, X_RANGE, Y_RANGE
@@ -108,15 +109,21 @@ def block_token_weights(z_start, z_goal_arm_start, floor):
     return (change / change.max()).clamp(min=floor)
 
 
-def load_block_probe(ckpt, meta, data_dir, n_frames, device):
-    """Block-position probe (ConvProbe) on real training tokens; cached next to the checkpoint."""
+PROBE_TARGETS = {"block": "block_xy", "gripper": "ee_xy"}
+
+
+def load_probe(ckpt, meta, data_dir, n_frames, device, target="block"):
+    """Position probe (ConvProbe) for the block or the gripper, trained on real training tokens.
+
+    Cached next to the checkpoint, so it is trained once.
+    """
     from scripts.eval.encoder_test import ConvProbe, train_conv_probe
     from scripts.train.train_dino_wm import load_token_dataset
 
-    cache = ckpt.with_name(f"{ckpt.stem}_block_probe.pt")
+    cache = ckpt.with_name(f"{ckpt.stem}_{target}_probe.pt")
     if cache.exists():
         payload = torch.load(cache, map_location=device, weights_only=False)
-        print(f"Block probe: {cache.name}")
+        print(f"{target.capitalize()} probe: {cache.name}")
     else:
         data_dir = Path(str(data_dir or meta.get("data_dir", "data/token_dataset_5k")).replace("\\", "/"))
         if not data_dir.is_absolute():
@@ -126,12 +133,12 @@ def load_block_probe(ckpt, meta, data_dir, n_frames, device):
         tr = np.where(is_train)[0]
         if len(tr) > n_frames:  # same subsample as the DINO-WM evaluation
             tr = np.sort(np.random.default_rng(0).choice(tr, n_frames, replace=False))
-        print(f"Training block probe on {len(tr)} real training frames from {data_dir} ...", flush=True)
-        probe, y_mean, y_std = train_conv_probe(tokens[tr], frames["block_xy"][tr], device=device)
+        print(f"Training {target} probe on {len(tr)} real training frames from {data_dir} ...", flush=True)
+        probe, y_mean, y_std = train_conv_probe(tokens[tr], frames[PROBE_TARGETS[target]][tr], device=device)
         payload = {"state_dict": probe.state_dict(), "y_mean": y_mean, "y_std": y_std,
                    "n_tokens": tokens.shape[1], "embed_dim": tokens.shape[2]}
         torch.save(payload, cache)
-        print(f"Saved block probe: {cache.name}")
+        print(f"Saved {target} probe: {cache.name}")
     probe = ConvProbe(payload["embed_dim"], payload["n_tokens"]).to(device)
     probe.load_state_dict(payload["state_dict"])
     probe.eval()
@@ -140,22 +147,32 @@ def load_block_probe(ckpt, meta, data_dir, n_frames, device):
     return probe, y_mean, y_std
 
 
-def make_probe_cost(wm, block_probe, goal_xy):
-    """Squared distance (m^2) between the block position the probe reads from imagined tokens and the goal."""
-    probe, y_mean, y_std = block_probe
-    goal = torch.as_tensor(goal_xy, dtype=torch.float32, device=y_mean.device)
+def make_probe_cost(wm, probes, goal_xy, ee_shaping=0.15):
+    """The position MLP's push cost, on gripper and block positions read from imagined tokens by probes.
+
+    probes: {"block": (probe, y_mean, y_std), "gripper": (...)}. ee_shaping weighs the term that pulls
+    the gripper behind the block; 0 = block-only cost.
+    """
+    push_cost = make_position_push_cost(goal_xy, ee_shaping=ee_shaping)
+
+    def read(name, z):
+        probe, y_mean, y_std = probes[name]
+        return probe(z) * y_std + y_mean
 
     def cost_fn(z_pred, actions):
         k, h = z_pred.shape[:2]
         with torch.no_grad():
-            xy = probe(wm.denormalize(z_pred.float()).flatten(0, 1)).view(k, h, 2) * y_std + y_mean
-        d = ((xy - goal) ** 2).sum(dim=-1)  # (K, H_plan)
-        return d[:, -1] + 0.25 * d.mean(dim=-1)
+            z = wm.denormalize(z_pred.float()).flatten(0, 1)
+            block = read("block", z).view(k, h, 2)
+            ee = read("gripper", z).view(k, h, 2)  # also used by the workspace-bounds penalty
+        # 6D states [ee_x, ee_y, bx, by, cos, sin]; the push cost skips index 0 (the current state)
+        traj = torch.cat([ee, block, torch.zeros_like(block)], dim=-1)
+        return push_cost(torch.cat([traj[:, :1], traj], dim=1), actions)
     return cost_fn
 
 
 def run_trial(model, wm, encoder, rig, planner, task, max_steps=60, tol=0.020, goal_arm="behind",
-              cost="token", block_probe=None, weight_floor=0.02):
+              cost="token", probes=None, weight_floor=0.02, ee_shaping=0.15):
     _, goal_xy, _ = task
     data, target, q = start_task(model, task)
     device = planner.device
@@ -178,7 +195,7 @@ def run_trial(model, wm, encoder, rig, planner, task, max_steps=60, tol=0.020, g
         n_block_tokens = int((weights > 0.5).sum())
         cost_fn = make_token_cost(goal_z, weights)
     else:
-        cost_fn = make_probe_cost(wm, block_probe, goal_xy)
+        cost_fn = make_probe_cost(wm, probes, goal_xy, ee_shaping)
     pack, rollout = make_token_rollout(wm)
 
     z_hist = z[None].repeat(wm.history, 1, 1)
@@ -260,11 +277,13 @@ def main():
     parser.add_argument("--goal-arm", choices=["behind", "start"], default="behind")
     parser.add_argument("--cost", choices=["token", "weighted", "probe"], default="token",
                         help="token: MSE to the goal tokens | weighted: same, weighted toward the block's tokens | "
-                             "probe: probe-read block position vs the goal (diagnostic)")
+                             "probe: MLP push cost on probe-read block and gripper positions (diagnostic)")
     parser.add_argument("--weight-floor", type=float, default=0.02, help="weighted cost: weight of non-block tokens")
     parser.add_argument("--data", type=Path, default=None,
                         help="probe cost: token dataset for the probe (default: the checkpoint's)")
     parser.add_argument("--probe-frames", type=int, default=26000, help="probe cost: training frames for the probe")
+    parser.add_argument("--ee-shaping", type=float, default=0.15,
+                        help="probe cost: weight of the term pulling the gripper behind the block; 0 = block only")
     parser.add_argument("--horizon", type=int, default=10)
     parser.add_argument("--samples", type=int, default=512)
     parser.add_argument("--elites", type=int, default=32)
@@ -283,8 +302,8 @@ def main():
     tasks = sample_tasks(args.trials, seed=100, suite=args.suite)
     suffix = "" if args.cost == "token" else f"_{args.cost}"
     plot = args.plot or RENDERS_DIR / f"visual_mpc_{args.suite}{suffix}.png"
-    block_probe = (load_block_probe(args.ckpt, meta, args.data, args.probe_frames, device)
-                   if args.cost == "probe" else None)
+    probes = ({t: load_probe(args.ckpt, meta, args.data, args.probe_frames, device, t) for t in PROBE_TARGETS}
+              if args.cost == "probe" else None)
 
     print(f"=== Visual MPC with DINO-WM ({args.suite}: {args.trials} tasks, success <= {100 * args.tol:g} cm, "
           f"max {args.max_steps} steps, goal arm: {args.goal_arm}, cost: {args.cost}) ===")
@@ -295,7 +314,7 @@ def main():
     t_start = time.time()
     for i, task in enumerate(tasks):
         r = run_trial(model, wm, encoder, rig, planner, task, args.max_steps, args.tol, args.goal_arm,
-                      args.cost, block_probe, args.weight_floor)
+                      args.cost, probes, args.weight_floor, args.ee_shaping)
         results.append(r)
         start_d = np.linalg.norm(r["traj"][0] - r["goal"])
         extra = f" | block tokens {r['n_block_tokens']:2d}" if r["n_block_tokens"] is not None else ""
