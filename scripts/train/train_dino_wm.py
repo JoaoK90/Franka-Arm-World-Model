@@ -9,11 +9,21 @@ t+2 .. t+K, and the mean MSE of those steps is added with weight --rollout-weigh
 position MLP). The best epoch on the validation episodes (same total loss) is saved, plus a checkpoint
 every --save-every epochs; the oldest periodic checkpoints are deleted when the disk runs low.
 
+--extra-data adds the train/val episodes of more token datasets (e.g. free-motion data, where the
+gripper often moves far from the block). Test episodes and the token normalization still come from
+--data alone.
+
+--probe adds a probe-space loss: a frozen token probe (scripts/train/train_probe.py) reads (ee, block)
+positions out of the predicted next frame and rollout frames, and they are compared with its reading of
+the real frames (no position labels). Token MSE is dominated by the arm, which covers many tokens; the
+block covers one or two, and this loss weights the error by what visual MPC's probe cost reads.
+
 Tokens stay on the GPU when they fit comfortably, otherwise in RAM with one batch copied at a time.
 
 Usage:
     python scripts/train/train_dino_wm.py
     python scripts/train/train_dino_wm.py --rollout-steps 3 --epochs 40 --data data/token_dataset_5k
+    python scripts/train/train_dino_wm.py --extra-data data/token_dataset_free --probe checkpoints/token_probe.pt
 """
 import argparse
 import json
@@ -36,6 +46,7 @@ import torch
 
 from models.device import get_device
 from models.dino_wm import TokenPredictor, history_window
+from models.probe import load_probe
 from sim.config import DATA_DIR, RENDERS_DIR
 
 
@@ -43,6 +54,30 @@ def load_token_dataset(data_dir):
     frames = dict(np.load(Path(data_dir) / "frames.npz"))
     tokens = np.load(Path(data_dir) / "tokens.npy", mmap_mode="r")
     return tokens, frames
+
+
+def add_extra_datasets(tokens, frames, extra_dirs):
+    """Append the episodes of more token datasets; their test episodes are kept out ("extra_test")."""
+    if not extra_dirs:
+        return tokens, frames
+    all_tokens, merged = [tokens], {k: [v] for k, v in frames.items() if k not in ("token_mean", "token_std")}
+    offset = len(tokens)
+    for d in extra_dirs:
+        tok, fr = load_token_dataset(d)
+        all_tokens.append(tok)
+        for k in merged:
+            v = fr[k]
+            if k == "ep_start":
+                v = v + offset
+            elif k == "ep_split":
+                v = np.where(v == "test", "extra_test", v)
+            elif k == "ep_name":  # names repeat across datasets
+                v = np.array([f"{Path(d).name}/{n}" for n in v])
+            merged[k].append(v)
+        offset += len(tok)
+    out = {k: np.concatenate(v) for k, v in merged.items()}
+    out["token_mean"], out["token_std"] = frames["token_mean"], frames["token_std"]
+    return np.concatenate(all_tokens), out
 
 
 def build_windows(frames, split, history, rollout_steps=1):
@@ -70,8 +105,8 @@ def take(tokens, ix, device):
     return tokens[ix.to(tokens.device)].to(device, non_blocking=True)
 
 
-def batch_loss(model, tokens, actions, batch, device, rollout_weight=0.5):
-    """Returns total loss, teacher-forcing loss, next-frame loss, copy baseline, rollout loss."""
+def batch_loss(model, tokens, actions, batch, device, rollout_weight=0.5, probe=None, probe_weight=0.0):
+    """Returns total loss, teacher-forcing loss, next-frame loss, copy baseline, rollout loss, probe-space loss."""
     idx, valid, fut, fut_valid = batch
     valid = valid.to(device)
     z = model.normalize(take(tokens, idx, device))
@@ -82,6 +117,7 @@ def batch_loss(model, tokens, actions, batch, device, rollout_weight=0.5):
     tf_loss = (per_pos * valid).sum() / valid.sum()
     copy_last = ((z[:, -1] - target[:, -1]) ** 2).mean()
 
+    preds, targets, weights = [pred[:, -1]], [target[:, -1]], [torch.ones(len(pred), device=device)]
     roll = torch.zeros((), device=device)
     n_roll = fut.shape[1] - 1
     if n_roll > 0:
@@ -94,19 +130,32 @@ def batch_loss(model, tokens, actions, batch, device, rollout_weight=0.5):
             nxt = model(z_h, a_h)[:, -1]
             err = ((nxt - tgt[:, k - 1]) ** 2).mean(dim=(-1, -2))
             roll = roll + (err * fv[:, k]).sum() / fv[:, k].sum().clamp(min=1.0)
+            preds.append(nxt)
+            targets.append(tgt[:, k - 1])
+            weights.append(fv[:, k])
         roll = roll / n_roll
-    return tf_loss + rollout_weight * roll, tf_loss, per_pos[:, -1].mean(), copy_last, roll
+    loss = tf_loss + rollout_weight * roll
+
+    probe_loss = torch.zeros((), device=device)
+    if probe is not None:  # in the probe's normalized units (std of each position over its training data)
+        read = probe(model.denormalize(torch.cat(preds)))
+        with torch.no_grad():
+            read_true = probe(model.denormalize(torch.cat(targets)))
+        w = torch.cat(weights)
+        probe_loss = (((read - read_true) ** 2).mean(dim=-1) * w).sum() / w.sum()
+        loss = loss + probe_weight * probe_loss
+    return loss, tf_loss, per_pos[:, -1].mean(), copy_last, roll, probe_loss
 
 
 @torch.no_grad()
-def evaluate(model, tokens, actions, windows, device, rollout_weight, batch_size=256):
+def evaluate(model, tokens, actions, windows, device, rollout_weight, probe=None, probe_weight=0.0, batch_size=256):
     model.eval()
-    tot = np.zeros(5)
+    tot = np.zeros(6)
     n = len(windows[0])
     for i in range(0, n, batch_size):
         batch = tuple(w[i : i + batch_size] for w in windows)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
-            out = batch_loss(model, tokens, actions, batch, device, rollout_weight)
+            out = batch_loss(model, tokens, actions, batch, device, rollout_weight, probe, probe_weight)
         tot += np.array([o.item() for o in out]) * len(batch[0])
     model.train()
     return tot / n
@@ -150,6 +199,10 @@ def save_periodic(model, out, epoch, meta, min_free_gb):
 def main():
     parser = argparse.ArgumentParser(description="Train the DINO-WM token predictor.")
     parser.add_argument("--data", type=Path, default=DATA_DIR / "token_dataset_5k")
+    parser.add_argument("--extra-data", type=Path, nargs="*", default=[],
+                        help="more token datasets whose train/val episodes are added (e.g. data/token_dataset_free)")
+    parser.add_argument("--probe", type=Path, default=None, help="frozen token probe for the probe-space loss")
+    parser.add_argument("--probe-weight", type=float, default=10.0, help="weight of the probe-space loss")
     parser.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "dino_wm.pt")
     parser.add_argument("--init", type=Path, default=None, help="start from this checkpoint's weights")
     parser.add_argument("--start-epoch", type=int, default=1,
@@ -181,7 +234,7 @@ def main():
     np.random.seed(args.seed)
     device = get_device(args.device)
     info = json.loads((args.data / "info.json").read_text())
-    tokens_np, frames = load_token_dataset(args.data)
+    tokens_np, frames = add_extra_datasets(*load_token_dataset(args.data), args.extra_data)
 
     t0 = time.time()
     on_gpu = device.type == "cuda" and (
@@ -208,6 +261,11 @@ def main():
         model.load_state_dict(payload["state_dict"])
         init_meta = payload.get("meta", {})
         print(f"Initialized from {args.init} (epoch {init_meta.get('epoch')})")
+    probe = None
+    if args.probe:
+        probe, _ = load_probe(args.probe, device=device)
+        probe.requires_grad_(False)
+        print(f"Probe-space loss: {args.probe} (weight {args.probe_weight})")
     n_params = sum(p.numel() for p in model.parameters())
     print(f"TokenPredictor: {n_params / 1e6:.1f}M parameters, history {args.history}, "
           f"rollout steps {args.rollout_steps} (weight {args.rollout_weight})")
@@ -227,11 +285,14 @@ def main():
     base_meta = {
         "data_dir": str(args.data), "encoder": info["encoder"], "grid": info["grid"],
         "rollout_steps": args.rollout_steps, "rollout_weight": args.rollout_weight,
+        "extra_data_dirs": [str(d) for d in args.extra_data],
+        "probe_loss": str(args.probe) if probe is not None else None,
+        "probe_weight": args.probe_weight if probe is not None else 0.0,
         "test_episodes": [str(n) for n, s in zip(names, frames["ep_split"]) if s == "test"],
         "args": {k: str(v) for k, v in vars(args).items()},
     }
 
-    history = {k: [] for k in ("train", "val", "val_tf", "val_last", "val_copy", "val_roll")}
+    history = {k: [] for k in ("train", "val", "val_tf", "val_last", "val_copy", "val_roll", "val_probe")}
     best_val, best_epoch, step = float("inf"), -1, offset
     if args.start_epoch > 1 and "val_loss" in init_meta:  # keep the resumed run's best unless beaten
         best_val, best_epoch = init_meta.get("best_val_loss", init_meta["val_loss"]), init_meta.get("epoch")
@@ -244,7 +305,8 @@ def main():
             b = perm[i : i + args.batch_size]
             batch = tuple(w[b] for w in train_w)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
-                loss, tf_loss, _, _, roll = batch_loss(model, tokens, actions, batch, device, args.rollout_weight)
+                loss, tf_loss, _, _, roll, _ = batch_loss(model, tokens, actions, batch, device, args.rollout_weight,
+                                                          probe, args.probe_weight)
             if not torch.isfinite(loss):
                 raise RuntimeError(f"Non-finite loss at epoch {epoch}, step {step}")
             opt.zero_grad(set_to_none=True)
@@ -265,10 +327,10 @@ def main():
                       f"rollout {run_roll / n_run:.4f}) | lr {sched.get_last_lr()[0]:.2e} | "
                       f"{rate:.1f} it/s | ETA {(total_steps - step) / rate / 3600:.1f} h | GPU {gpu_temperature()} C", flush=True)
         train_loss = run / n_run
-        val = evaluate(model, tokens, actions, val_w, device, args.rollout_weight)
+        val = evaluate(model, tokens, actions, val_w, device, args.rollout_weight, probe, args.probe_weight)
         for k, v in zip(history, (train_loss, *val)):
             history[k].append(v)
-        val_loss, val_tf, val_last, val_copy, val_roll = val
+        val_loss, val_tf, val_last, val_copy, val_roll, val_probe = val
 
         meta = {**base_meta, "epoch": epoch, "val_loss": val_loss, "val_copy_loss": val_copy}
         improved = val_loss < best_val
@@ -278,7 +340,8 @@ def main():
         if args.save_every and epoch % args.save_every == 0:
             save_periodic(model, args.out, epoch, meta, args.min_free_gb)
         print(f"Epoch {epoch:3d}/{args.epochs} | train {train_loss:.4f} | val {val_loss:.4f} "
-              f"(next frame {val_last:.4f}, copy {val_copy:.4f}, rollout {val_roll:.4f}) | "
+              f"(next frame {val_last:.4f}, copy {val_copy:.4f}, rollout {val_roll:.4f}"
+              f"{f', probe {val_probe:.4f}' if probe is not None else ''}) | "
               f"{(time.time() - te) / 60:4.1f} min{'  *' if improved else ''}", flush=True)
 
     print(f"\nBest epoch {best_epoch}: val loss {best_val:.4f} -> {args.out}")
