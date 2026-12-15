@@ -18,6 +18,9 @@ positions out of the predicted next frame and rollout frames, and they are compa
 the real frames (no position labels). Token MSE is dominated by the arm, which covers many tokens; the
 block covers one or two, and this loss weights the error by what visual MPC's probe cost reads.
 
+--proprio also feeds the model the measured gripper (x, y) of every frame (proprioception, recorded in
+the datasets as ee_xy); in rollout steps the future frames' recorded positions are used.
+
 Tokens stay on the GPU when they fit comfortably, otherwise in RAM with one batch copied at a time.
 
 Usage:
@@ -105,14 +108,18 @@ def take(tokens, ix, device):
     return tokens[ix.to(tokens.device)].to(device, non_blocking=True)
 
 
-def batch_loss(model, tokens, actions, batch, device, rollout_weight=0.5, probe=None, probe_weight=0.0):
-    """Returns total loss, teacher-forcing loss, next-frame loss, copy baseline, rollout loss, probe-space loss."""
+def batch_loss(model, tokens, actions, batch, device, rollout_weight=0.5, probe=None, probe_weight=0.0, ee=None):
+    """Returns total loss, teacher-forcing loss, next-frame loss, copy baseline, rollout loss, probe-space loss.
+
+    `ee` (all frames' gripper (x, y), on `device`) is given for proprio models only.
+    """
     idx, valid, fut, fut_valid = batch
     valid = valid.to(device)
     z = model.normalize(take(tokens, idx, device))
     target = model.normalize(take(tokens, idx + 1, device))
     a = actions[idx.to(device)] * valid[..., None]
-    pred = model(z, a)
+    p = ee[idx.to(device)] if ee is not None else None  # padded history frames repeat the first frame's position
+    pred = model(z, a, p)
     per_pos = ((pred - target) ** 2).mean(dim=(-1, -2))  # (B, H)
     tf_loss = (per_pos * valid).sum() / valid.sum()
     copy_last = ((z[:, -1] - target[:, -1]) ** 2).mean()
@@ -123,11 +130,13 @@ def batch_loss(model, tokens, actions, batch, device, rollout_weight=0.5, probe=
     if n_roll > 0:
         fut_d, fv = fut.to(device), fut_valid.to(device).float()
         tgt = model.normalize(take(tokens, fut[:, 1:], device))  # frames t+2 .. t+K
-        z_h, a_h, nxt = z, a, pred[:, -1]
+        z_h, a_h, p_h, nxt = z, a, p, pred[:, -1]
         for k in range(1, n_roll + 1):
             z_h = torch.cat([z_h[:, 1:], nxt[:, None]], dim=1)
             a_h = torch.cat([a_h[:, 1:], actions[fut_d[:, k - 1]][:, None]], dim=1)  # action from frame t+k
-            nxt = model(z_h, a_h)[:, -1]
+            if p_h is not None:
+                p_h = torch.cat([p_h[:, 1:], ee[fut_d[:, k - 1]][:, None]], dim=1)  # gripper at frame t+k
+            nxt = model(z_h, a_h, p_h)[:, -1]
             err = ((nxt - tgt[:, k - 1]) ** 2).mean(dim=(-1, -2))
             roll = roll + (err * fv[:, k]).sum() / fv[:, k].sum().clamp(min=1.0)
             preds.append(nxt)
@@ -148,14 +157,15 @@ def batch_loss(model, tokens, actions, batch, device, rollout_weight=0.5, probe=
 
 
 @torch.no_grad()
-def evaluate(model, tokens, actions, windows, device, rollout_weight, probe=None, probe_weight=0.0, batch_size=256):
+def evaluate(model, tokens, actions, windows, device, rollout_weight, probe=None, probe_weight=0.0, batch_size=256,
+             ee=None):
     model.eval()
     tot = np.zeros(6)
     n = len(windows[0])
     for i in range(0, n, batch_size):
         batch = tuple(w[i : i + batch_size] for w in windows)
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
-            out = batch_loss(model, tokens, actions, batch, device, rollout_weight, probe, probe_weight)
+            out = batch_loss(model, tokens, actions, batch, device, rollout_weight, probe, probe_weight, ee)
         tot += np.array([o.item() for o in out]) * len(batch[0])
     model.train()
     return tot / n
@@ -217,6 +227,8 @@ def main():
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--weight-decay", type=float, default=0.05)
     parser.add_argument("--warmup-steps", type=int, default=500)
+    parser.add_argument("--proprio", action="store_true",
+                        help="also give the model the measured gripper position of every frame")
     parser.add_argument("--rollout-steps", type=int, default=1, help="1 = teacher forcing only")
     parser.add_argument("--rollout-weight", type=float, default=0.5)
     parser.add_argument("--save-every", type=int, default=5, help="periodic checkpoint every N epochs")
@@ -245,6 +257,7 @@ def main():
     if on_gpu:
         tokens = tokens.to(device)
     actions = torch.from_numpy(frames["actions"]).to(device)
+    ee = torch.from_numpy(frames["ee_xy"].astype(np.float32)).to(device) if args.proprio else None
     train_w = build_windows(frames, "train", args.history, args.rollout_steps)
     val_w = build_windows(frames, "val", args.history, args.rollout_steps)
     n_train = len(train_w[0])
@@ -253,7 +266,8 @@ def main():
           f"encoder {info['encoder']} {info['grid']}x{info['grid']}")
 
     model = TokenPredictor(n_tokens=tokens.shape[1], token_dim=tokens.shape[2], history=args.history,
-                           d_model=args.d_model, depth=args.depth, heads=args.heads, dropout=args.dropout).to(device)
+                           d_model=args.d_model, depth=args.depth, heads=args.heads, dropout=args.dropout,
+                           proprio=args.proprio).to(device)
     model.set_normalizer(frames["token_mean"], frames["token_std"])
     init_meta = {}
     if args.init:
@@ -268,7 +282,8 @@ def main():
         print(f"Probe-space loss: {args.probe} (weight {args.probe_weight})")
     n_params = sum(p.numel() for p in model.parameters())
     print(f"TokenPredictor: {n_params / 1e6:.1f}M parameters, history {args.history}, "
-          f"rollout steps {args.rollout_steps} (weight {args.rollout_weight})")
+          f"rollout steps {args.rollout_steps} (weight {args.rollout_weight})"
+          + (", gripper position as input" if args.proprio else ""))
 
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     steps_per_epoch = math.ceil(n_train / args.batch_size)
@@ -284,7 +299,7 @@ def main():
     names = frames["ep_name"]
     base_meta = {
         "data_dir": str(args.data), "encoder": info["encoder"], "grid": info["grid"],
-        "rollout_steps": args.rollout_steps, "rollout_weight": args.rollout_weight,
+        "rollout_steps": args.rollout_steps, "rollout_weight": args.rollout_weight, "proprio": args.proprio,
         "extra_data_dirs": [str(d) for d in args.extra_data],
         "probe_loss": str(args.probe) if probe is not None else None,
         "probe_weight": args.probe_weight if probe is not None else 0.0,
@@ -306,7 +321,7 @@ def main():
             batch = tuple(w[b] for w in train_w)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
                 loss, tf_loss, _, _, roll, _ = batch_loss(model, tokens, actions, batch, device, args.rollout_weight,
-                                                          probe, args.probe_weight)
+                                                          probe, args.probe_weight, ee)
             if not torch.isfinite(loss):
                 raise RuntimeError(f"Non-finite loss at epoch {epoch}, step {step}")
             opt.zero_grad(set_to_none=True)
@@ -327,7 +342,7 @@ def main():
                       f"rollout {run_roll / n_run:.4f}) | lr {sched.get_last_lr()[0]:.2e} | "
                       f"{rate:.1f} it/s | ETA {(total_steps - step) / rate / 3600:.1f} h | GPU {gpu_temperature()} C", flush=True)
         train_loss = run / n_run
-        val = evaluate(model, tokens, actions, val_w, device, args.rollout_weight, probe, args.probe_weight)
+        val = evaluate(model, tokens, actions, val_w, device, args.rollout_weight, probe, args.probe_weight, ee=ee)
         for k, v in zip(history, (train_loss, *val)):
             history[k].append(v)
         val_loss, val_tf, val_last, val_copy, val_roll, val_probe = val

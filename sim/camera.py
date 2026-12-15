@@ -74,11 +74,16 @@ def image_to_table(model, data, camera, uv, z=0.0, crop=None, size=IMG_SIZE):
     return (origin + t[:, None] * rays)[:, :2]
 
 
-def red_block_pixels(img, min_pixels=12):
-    """Centroid (u, v) of the red block's pixels in an RGB image, or None if fewer than min_pixels are visible."""
+def red_block_mask(img):
+    """(H, W) boolean mask of the red block's pixels in an RGB image (shadows and the gray arm stay out)."""
     rgb = img.astype(np.int32)
     r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-    mask = (r > 60) & (r > 2 * g) & (r > 2 * b)
+    return (r > 60) & (r > 2 * g) & (r > 2 * b)
+
+
+def red_block_pixels(img, min_pixels=12):
+    """Centroid (u, v) of the red block's pixels in an RGB image, or None if fewer than min_pixels are visible."""
+    mask = red_block_mask(img)
     if mask.sum() < min_pixels:
         return None
     vs, us = np.nonzero(mask)

@@ -5,11 +5,29 @@
     make_token_goal_cost     token distance to the goal image (pure DINO-WM), optionally weighted per
                              token (block_token_weights: toward the block's tokens)
     make_probe_push_cost     read (ee, block) positions out of the tokens with a probe, then
-                             the MLP benchmark's position cost (planning.cem.make_position_push_cost)
+                             the MLP benchmark's position cost (planning.cem.make_position_push_cost);
+                             the gripper can come from kinematics instead (gripper_kinematics)
 """
 import torch
 
 from planning.cem import make_position_push_cost
+from sim.config import X_RANGE, Y_RANGE
+
+
+def gripper_kinematics(ee0, actions):
+    """Gripper (x, y) along each plan as the controller executes it: ee_t = clip(ee_{t-1} + a_t) to the workspace.
+
+    `ee0` (2,) is the current commanded gripper position, which the robot knows from its own joints;
+    `actions` (S, K, 2). Returns (S, K+1, 2), the current position first.
+    """
+    lo = torch.tensor([X_RANGE[0], Y_RANGE[0]], device=actions.device, dtype=actions.dtype)
+    hi = torch.tensor([X_RANGE[1], Y_RANGE[1]], device=actions.device, dtype=actions.dtype)
+    ee = torch.as_tensor(ee0, device=actions.device, dtype=actions.dtype).expand(actions.shape[0], 2)
+    out = [ee]
+    for t in range(actions.shape[1]):
+        ee = torch.minimum(torch.maximum(ee + actions[:, t], lo), hi)
+        out.append(ee)
+    return torch.stack(out, dim=1)
 
 
 def make_token_goal_cost(goal_z, intermediate_weight=0.25, weights=None):
@@ -57,19 +75,25 @@ def gate_block_motion(positions, contact_radius):
     return torch.cat([ee, torch.stack(gated, dim=1)], dim=-1)
 
 
-def make_probe_push_cost(probe, predictor, goal_xy, contact_radius=None, **position_cost_kwargs):
+def make_probe_push_cost(probe, predictor, goal_xy, contact_radius=None, gripper_source=None,
+                         **position_cost_kwargs):
     """Position cost on (ee, block) positions that `probe` reads out of the imagined tokens.
 
     The dynamics stay in token space, but progress is measured in positions, which ignores the
     arm's appearance (the arm changes the tokens far more than the block does). `predictor`
     (TokenPredictor) maps z-scored tokens back to the raw tokens the probe was trained on.
     With `contact_radius` (m), imagined block motion away from the gripper is ignored.
+    With `gripper_source` (callable -> current commanded gripper (x, y)), the gripper positions come
+    from kinematics (gripper_kinematics) instead of the probe: exact, and the contact prior then
+    judges contact from where the gripper really is.
     """
     position_cost = make_position_push_cost(goal_xy, **position_cost_kwargs)
 
     def cost_fn(traj, actions):
         s, t = traj.shape[:2]
         positions = probe.predict(predictor.denormalize(traj.flatten(0, 1)), batch_size=8192).view(s, t, -1)
+        if gripper_source is not None:
+            positions = torch.cat([gripper_kinematics(gripper_source(), actions), positions[..., 2:4]], dim=-1)
         if contact_radius is not None:
             positions = gate_block_motion(positions, contact_radius)
         return position_cost(positions, actions)

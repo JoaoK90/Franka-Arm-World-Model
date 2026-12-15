@@ -32,6 +32,15 @@ logs/
 !/checkpoints/dino_wm_ms5k.pt
 !/checkpoints/dino_wm_small.pt
 !/checkpoints/token_probe_2k.pt
+# Final run (scripts/final_run.py): both planning models, their probe and the token decoder.
+!/checkpoints/dino_wm_final_a.pt
+!/checkpoints/dino_wm_final_b.pt
+!/checkpoints/token_probe_final.pt
+!/checkpoints/token_decoder.pt
+
+# Final run check (--quick) outputs
+/results/final_quick/
+/renders/final_quick/
 
 # Generated renders and videos: keep only the final DINO-WM plots
 /renders/overhead/

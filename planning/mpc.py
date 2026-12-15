@@ -60,6 +60,7 @@ class MPCAgent:
         self.planner.reset()
         self._expected = None  # the model's prediction of the next observation
         self._queue = []       # remaining open-loop actions
+        self.last_plan = None  # (K, 2) action sequence of the latest plan (visualization)
         self.plan_times_ms = []
         self.n_perturbations = 0
 
@@ -84,6 +85,7 @@ class MPCAgent:
         t0 = time.perf_counter()
         actions, _ = self.planner.plan(state, self.world_model.rollout, self.cost_fn, warm_start=warm_start)
         self.plan_times_ms.append(1000.0 * (time.perf_counter() - t0))
+        self.last_plan = actions
         return actions
 
 

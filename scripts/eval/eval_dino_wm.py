@@ -15,6 +15,7 @@ Usage:
     python scripts/eval/eval_dino_wm.py
 """
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -55,7 +56,8 @@ def test_starts(frames, horizon, history):
 
 
 @torch.no_grad()
-def dino_rollout(model, tokens, actions, st, device, batch_size=256):
+def dino_rollout(model, tokens, actions, st, device, batch_size=256, ee=None):
+    """`ee` (all frames' gripper (x, y), on `device`) is used by proprio models only."""
     preds = []
     for i in range(0, len(st["idx"]), batch_size):
         idx = torch.from_numpy(st["idx"][i : i + batch_size]).to(device)
@@ -63,8 +65,9 @@ def dino_rollout(model, tokens, actions, st, device, batch_size=256):
         fut = torch.from_numpy(st["fut"][i : i + batch_size]).to(device)
         z_hist = model.normalize(take(tokens, idx, device))
         a_hist = (actions[idx] * valid[..., None])[:, :-1]
+        p_hist = ee[idx] if getattr(model, "use_proprio", False) else None
         with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
-            z = model.rollout(z_hist, a_hist, actions[fut])[:, -1]
+            z = model.rollout(z_hist, a_hist, actions[fut], p_hist)[:, -1]
         preds.append(model.denormalize(z.float()).half().cpu())
     return torch.cat(preds)
 
@@ -85,6 +88,7 @@ def main():
     parser.add_argument("--mlp", type=Path, default=ROOT / "checkpoints" / "mlp_pos5000_e100.pt")
     parser.add_argument("--probe-frames", type=int, default=26000, help="training frames for the block probe")
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "dino_wm_eval.png")
+    parser.add_argument("--json", type=Path, default=None, help="also save the error tables here")
     parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
 
@@ -105,7 +109,8 @@ def main():
 
     # Roll out every horizon, then probe all token sets in one go.
     starts = {k: test_starts(frames, k, model.history) for k in HORIZONS}
-    pred_sets = {k: dino_rollout(model, tokens, actions, starts[k], device) for k in HORIZONS}
+    ee = torch.from_numpy(frames["ee_xy"].astype(np.float32)).to(device)
+    pred_sets = {k: dino_rollout(model, tokens, actions, starts[k], device, ee=ee) for k in HORIZONS}
     true_sets = {k: tokens[torch.from_numpy(starts[k]["target"])] for k in HORIZONS}
 
     split = frames["ep_split"]
@@ -165,6 +170,25 @@ def main():
         r = rows[k]
         print(f"{k:3d} | DINO-WM {r['lat_model']:.4f} | copy {r['lat_copy']:.4f} | "
               f"ratio {r['lat_model'] / r['lat_copy']:.2f}")
+
+    if args.json is not None:
+        tables = {}
+        for sel in ("all", "moving", "still"):
+            tables[sel] = {}
+            for k in HORIZONS:
+                r = rows[k]
+                m = r[sel] if sel != "all" else np.ones(len(r["dino"]), bool)
+                tables[sel][str(k)] = {key: float(r[key][m].mean()) if m.any() else None
+                                       for key in ("dino", "floor", "predictor", "mlp", "copy")}
+                tables[sel][str(k)]["n"] = int(m.sum())
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(json.dumps({
+            "checkpoint": str(args.ckpt), "data": str(args.data), "history": model.history,
+            "proprio": bool(getattr(model, "use_proprio", False)), "test_episodes": len(test_names),
+            "block_error_cm": tables,
+            "token_mse": {str(k): {"model": rows[k]["lat_model"], "copy": rows[k]["lat_copy"]} for k in HORIZONS},
+        }, indent=2))
+        print(f"Saved JSON: {args.json}")
 
     args.plot.parent.mkdir(parents=True, exist_ok=True)
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
