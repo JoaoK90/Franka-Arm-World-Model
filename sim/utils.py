@@ -1,6 +1,9 @@
-"""Lightweight helpers shared across scripts (zero extra dependencies)."""
+"""Small image file helpers shared across scripts (PNG via stdlib; GIF via Pillow, a matplotlib dependency)."""
 import struct
 import zlib
+from pathlib import Path
+
+import numpy as np
 
 
 def save_png(path, rgb):
@@ -21,3 +24,19 @@ def save_png(path, rgb):
     )
     png += chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
     path.write_bytes(png)
+
+
+def save_gif(path, frames, fps=8):
+    """Write a sequence of (H, W, 3) uint8 frames to an animated, looping GIF."""
+    from PIL import Image
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    images = [Image.fromarray(np.asarray(f, dtype=np.uint8)) for f in frames]
+    images[0].save(path, save_all=True, append_images=images[1:], duration=round(1000 / fps), loop=0)
+
+
+def side_by_side(left, right, gap=6):
+    """Place two equally tall (H, W, 3) uint8 images next to each other with a white gap."""
+    spacer = np.full((left.shape[0], gap, 3), 255, dtype=np.uint8)
+    return np.concatenate([left, spacer, right], axis=1)
