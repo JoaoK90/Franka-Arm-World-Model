@@ -35,7 +35,7 @@ logs/
 /renders/overhead/
 /renders/dino_wm*.png
 !/renders/dino_wm_ms5k_*.png
-/renders/visual_mpc_*.png
+/renders/visual_mpc*
 !/renders/visual_mpc_ms5k_standard.png
 !/renders/visual_mpc_ms5k_hard.png
 
