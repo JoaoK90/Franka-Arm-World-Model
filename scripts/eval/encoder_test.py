@@ -31,11 +31,11 @@ import matplotlib.pyplot as plt
 import mujoco
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
 from models.device import get_device
 from models.dino_encoder import DinoEncoder
+from models.probe import fit_conv_probe
 from sim.config import (
     BLOCK_INIT_X,
     BLOCK_INIT_Y,
@@ -59,74 +59,6 @@ def spearman_corr(x, y):
     ry -= ry.mean()
     denom = np.linalg.norm(rx) * np.linalg.norm(ry)
     return float(np.dot(rx, ry) / denom) if denom > 0 else 0.0
-
-
-class ConvProbe(nn.Module):
-    """1x1-bottleneck spatial probe mapping (B, G*G, D) patch tokens to (B, 2) world (x, y).
-
-    Each token is projected to a few channels, then a small MLP reads the flattened map. A purely
-    linear head on the same map decodes the block about 1.4x worse on real pushing frames.
-    """
-
-    def __init__(self, embed_dim, n_tokens, bottleneck=32, hidden=256):
-        super().__init__()
-        self.proj = nn.Sequential(
-            nn.LayerNorm(embed_dim),
-            nn.Linear(embed_dim, bottleneck),
-            nn.SiLU(),
-        )
-        self.head = nn.Sequential(nn.Linear(n_tokens * bottleneck, hidden), nn.SiLU(), nn.Linear(hidden, 2))
-
-    def forward(self, tokens):
-        h = self.proj(tokens).flatten(1)
-        return self.head(h)
-
-
-def train_conv_probe(feats_train, y_train, device=None, steps=4000, batch_size=256):
-    """Train ConvProbe on (N, G*G, D) patch tokens; returns (probe, y_mean, y_std) for de-normalizing outputs.
-
-    Features stay on the CPU (numpy or torch, fp16 is fine) and move to the device one mini-batch
-    at a time, so the probe can train on every frame of the image dataset.
-    """
-    device = get_device(device)
-    n_tokens, embed_dim = feats_train.shape[1], feats_train.shape[2]
-
-    y_mean = y_train.mean(axis=0, keepdims=True)
-    y_std = y_train.std(axis=0, keepdims=True).clip(min=1e-4)
-
-    xtr = torch.as_tensor(feats_train)
-    ytr_n = torch.from_numpy((y_train - y_mean) / y_std).float()
-
-    torch.manual_seed(0)
-    probe = ConvProbe(embed_dim, n_tokens).to(device)
-    opt = torch.optim.AdamW(probe.parameters(), lr=3e-3, weight_decay=1e-2)
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps)
-
-    gen = torch.Generator().manual_seed(0)
-    for _ in range(steps):
-        idx = torch.randint(len(xtr), (batch_size,), generator=gen)
-        loss = F.mse_loss(probe(xtr[idx].to(device).float()), ytr_n[idx].to(device))
-        opt.zero_grad()
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(probe.parameters(), 1.0)
-        opt.step()
-        sched.step()
-
-    probe.eval()
-    return probe, y_mean, y_std
-
-
-def fit_conv_probe(feats_train, y_train, feats_test, y_test, device=None, steps=4000, batch_size=256):
-    """Train ConvProbe on (N, G*G, D) patch tokens and return test RMSE (cm) + predictions."""
-    device = get_device(device)
-    probe, y_mean, y_std = train_conv_probe(feats_train, y_train, device, steps, batch_size)
-    xte = torch.as_tensor(feats_test)
-    with torch.no_grad():
-        chunks = [probe(xte[i : i + 1024].to(device).float()).cpu() for i in range(0, len(xte), 1024)]
-        pred_te = torch.cat(chunks).numpy() * y_std + y_mean
-
-    err_cm = 100.0 * np.linalg.norm(pred_te - y_test, axis=1)
-    return float(np.sqrt(np.mean(err_cm ** 2))), pred_te
 
 
 def render_pose(model, data, renderer, q_arm, bx, by, byaw=0.0, goal_xy=None):
