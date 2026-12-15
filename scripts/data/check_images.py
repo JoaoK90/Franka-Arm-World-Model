@@ -132,10 +132,13 @@ def main():
         cameras = [k[len("images_"):] for k in ep.files if k.startswith("images_")]
     if not cameras:
         raise ValueError(f"{files[0].name} has no images_<camera> arrays")
-    crops = {
-        name: tuple(meta.get("cameras", {}).get(name, {}).get("crop_y0_y1_x0_x1", DATASET_CAMERAS[name]))
-        for name in cameras
-    }
+    # Prefer the crop recorded in meta.json: older datasets may hold cameras that are no longer in DATASET_CAMERAS
+    crops = {}
+    for name in cameras:
+        crop = meta.get("cameras", {}).get(name, {}).get("crop_y0_y1_x0_x1") or DATASET_CAMERAS.get(name)
+        if crop is None:
+            raise ValueError(f"No crop for camera '{name}' in {meta_path.name} or sim.config.DATASET_CAMERAS")
+        crops[name] = tuple(crop)
 
     # Both cameras are fixed in the world, so their poses don't depend on the robot state.
     model = load_model()
