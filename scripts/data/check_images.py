@@ -26,6 +26,7 @@ from PIL import Image
 from sim.camera import project_to_image
 from sim.config import (
     ACTION_DT,
+    ARM_GEOM_GROUP,
     CAM_HEIGHT,
     CAM_WIDTH,
     DATA_DIR,
@@ -39,7 +40,6 @@ from sim.policy import run_episode
 from sim.robot import load_model
 
 BLOCK_CENTER_Z = 0.02  # 4 cm cube resting on the table
-ARM_GEOM_GROUP = 2     # Panda visual meshes (MuJoCo Menagerie) live in geom group 2
 
 
 def red_mask(images):
@@ -132,10 +132,13 @@ def main():
         cameras = [k[len("images_"):] for k in ep.files if k.startswith("images_")]
     if not cameras:
         raise ValueError(f"{files[0].name} has no images_<camera> arrays")
-    crops = {
-        name: tuple(meta.get("cameras", {}).get(name, {}).get("crop_y0_y1_x0_x1", DATASET_CAMERAS[name]))
-        for name in cameras
-    }
+    # Prefer the crop recorded in meta.json: older datasets may hold cameras that are no longer in DATASET_CAMERAS
+    crops = {}
+    for name in cameras:
+        crop = meta.get("cameras", {}).get(name, {}).get("crop_y0_y1_x0_x1") or DATASET_CAMERAS.get(name)
+        if crop is None:
+            raise ValueError(f"No crop for camera '{name}' in {meta_path.name} or sim.config.DATASET_CAMERAS")
+        crops[name] = tuple(crop)
 
     # Both cameras are fixed in the world, so their poses don't depend on the robot state.
     model = load_model()

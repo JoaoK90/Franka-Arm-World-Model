@@ -16,20 +16,27 @@ Franka-Arm-World-Model/
 │   ├── robot.py               # Scene loader, IK solver, state helpers, smooth control
 │   ├── policy.py              # Mixed pushing policy and episode runner
 │   ├── camera.py              # Dataset cameras: rendering, crop + resize, point projection
-│   └── utils.py               # PNG image writer
+│   ├── env.py                 # Benchmark task suites and the pushing environment every controller runs in
+│   └── utils.py               # PNG and GIF writers
 ├── models/                    # World model architectures and encoders
 │   ├── device.py              # Torch device selection (CUDA → Apple MPS → CPU)
 │   ├── mlp_wm.py              # Residual MLP world model on 6D tabletop states
 │   ├── dino_wm.py             # DINO-WM token predictor (frame-causal transformer)
-│   └── dino_encoder.py        # Frozen DINOv2 ViT-S/14 encoder and preprocessing
-├── planning/                  # Trajectory optimizers
-│   └── cem.py                 # Vectorized Cross-Entropy Method (CEM) planner
+│   ├── dino_encoder.py        # Frozen DINOv2 ViT-S/14 encoder and preprocessing
+│   ├── probe.py               # Token probe: reads (gripper, block) positions out of DINOv2 tokens
+│   └── splits.py              # Episode train/val/test split shared by every model
+├── planning/                  # Trajectory optimizers and controllers
+│   ├── cem.py                 # Vectorized Cross-Entropy Method (CEM) planner and the position cost
+│   ├── mpc.py                 # MPC agent and the closed-loop trial runner shared by all benchmarks
+│   ├── visual_mpc.py          # Visual MPC: camera observer, goal image, DINO-WM planning adapter
+│   └── costs.py               # CEM costs on imagined tokens (goal-image tokens, probe positions)
 ├── scripts/                   # CLI entry points
 │   ├── demos/                 # Viewer, scripted demos, live MPC, camera renders
 │   │   ├── view_scene.py
 │   │   ├── move_demo.py
 │   │   ├── explore.py
 │   │   ├── run_mpc.py
+│   │   ├── run_visual_mpc.py
 │   │   ├── render_cameras.py
 │   │   └── generate_renders.py
 │   ├── data/                  # Dataset collection and validation
@@ -40,6 +47,7 @@ Franka-Arm-World-Model/
 │   │   └── encode_tokens.py
 │   ├── train/                 # Training scripts
 │   │   ├── train_mlp.py
+│   │   ├── train_probe.py
 │   │   └── train_dino_wm.py
 │   └── eval/                  # Evaluation benchmarks
 │       ├── eval_mlp.py
@@ -49,7 +57,7 @@ Franka-Arm-World-Model/
 │       └── eval_visual_mpc.py
 ├── docs/                      # Roadmap and architecture diagrams
 ├── data/                      # (gitignored) Collected datasets and tokens
-├── checkpoints/               # Trained weights: only the MLP baseline and the final DINO-WM are versioned
+├── checkpoints/               # Trained weights: the MLP baseline, both DINO-WMs and the token probe are versioned
 ├── renders/                   # Plots and renders of the reference runs
 ├── requirements.txt
 └── README.md
@@ -81,7 +89,14 @@ Each step is tagged:
 - **[check]** validates the previous step's output; recommended, but nothing reads its result.
 - **[optional]** viewers, renders and benchmarks; skip them to get to the next milestone faster.
 
-The repository ships the two trained models the later steps read, `checkpoints/mlp_pos5000_e100.pt` and `checkpoints/dino_wm_ms5k.pt`, so the training commands can be skipped. The datasets are not versioned: steps 3, 4 and the token encoding in step 8 rebuild them.
+The repository ships the trained models the later steps read, so the training commands can be skipped:
+
+- `checkpoints/mlp_pos5000_e100.pt`: the position MLP (step 5)
+- `checkpoints/dino_wm_ms5k.pt`: the DINO-WM trained on 5,000 episodes (step 8)
+- `checkpoints/dino_wm_small.pt`: the small planning DINO-WM, the default of visual MPC (step 10)
+- `checkpoints/token_probe_2k.pt`: the token probe the visual MPC costs read positions with (step 10)
+
+The visual MPC benchmark and demo (step 9) run from a fresh clone with these files alone: they need no dataset (DINOv2 downloads itself on the first run). The datasets are not versioned: steps 3, 4 and the token encoding in step 8 rebuild them.
 
 On macOS, use `mjpython` instead of `python` for scripts that open a live viewer window.
 
@@ -125,19 +140,42 @@ python scripts/train/train_dino_wm.py --data data/token_dataset_5k --rollout-ste
 python scripts/eval/eval_dino_wm.py --ckpt checkpoints/dino_wm_ms5k.pt \
     --data data/token_dataset_5k --plot renders/dino_wm_ms5k_eval.png                           # [check]
 
-# 9. [optional] Visual MPC: CEM over DINO-WM toward a goal image (experimental: no task solved yet)
-python scripts/eval/eval_visual_mpc.py --ckpt checkpoints/dino_wm_ms5k.pt --suite standard --trials 10 \
-    --samples 256 --elites 24 --iters 3                                   # --cost token (default) | weighted | probe
+# 9. [optional] Visual MPC: CEM plans with DINO-WM from camera frames toward a goal image (costs below).
+#    Uses the shipped dino_wm_small.pt and token_probe_2k.pt by default (~1.5 s per MPC step on an M-series Mac)
+python scripts/eval/eval_visual_mpc.py --cost contact --suite hard --trials 10 --samples 256 --iters 4
+python scripts/eval/eval_visual_mpc.py --suite standard --trials 10 \
+    --samples 256 --elites 24 --iters 3                                   # --cost token (default) | weighted | probe | contact
+python scripts/eval/eval_visual_mpc.py --ckpt checkpoints/dino_wm_ms5k.pt --cost contact --suite hard \
+    --trials 10 --samples 256 --iters 4                                   # the 5,000-episode model: ~40 s per step on a Mac
+python scripts/demos/run_visual_mpc.py --suite hard --task 3              # live viewer; drag the block to perturb it
+
+# 10. [optional] Retrain the small planning model and its probe (shipped as dino_wm_small.pt and token_probe_2k.pt):
+#     the first 1,000 episodes plus free-motion data (the gripper often far from the block), the probe-space loss
+#     and history 1 (0.9M parameters; training ~2 h in two stages). The outputs go to dino_wm.pt and
+#     token_probe.pt, so the shipped files stay untouched; the dino_wm_ms5k.pt numbers in docs/ROADMAP.md use this probe too
+python scripts/data/collect_images.py --episodes 1000 --out data/img_dataset                  # 0.5 GB
+python scripts/data/encode_tokens.py --images data/img_dataset --out data/token_dataset       # 1.5 GB
+python scripts/data/collect_images.py --episodes 1000 --push-prob 0.3 --start-seed 1000 --out data/img_dataset_free
+python scripts/data/encode_tokens.py --images data/img_dataset_free --pos data/img_dataset_free --out data/token_dataset_free
+python scripts/train/train_probe.py --data data/token_dataset --extra-data data/token_dataset_free
+python scripts/train/train_dino_wm.py --data data/token_dataset --extra-data data/token_dataset_free \
+    --probe checkpoints/token_probe.pt --history 1 --d-model 128 --depth 4 --heads 4 --dropout 0 --rollout-steps 3 --epochs 20
+python scripts/train/train_dino_wm.py --data data/token_dataset --extra-data data/token_dataset_free \
+    --probe checkpoints/token_probe.pt --history 1 --d-model 128 --depth 4 --heads 4 --dropout 0 --rollout-steps 3 --epochs 20 \
+    --init checkpoints/dino_wm.pt --lr 1e-4 --warmup-steps 200       # second stage: 20 more epochs at a lower LR
+python scripts/eval/eval_visual_mpc.py --ckpt checkpoints/dino_wm.pt --probe checkpoints/token_probe.pt \
+    --cost contact --suite hard --trials 50 --samples 256 --iters 4
 ```
 
 Training saves a checkpoint every 5 epochs (`<name>_eNNN.pt`) and can resume from one with `--init <checkpoint> --start-epoch <N+1>`. It pauses while the GPU is above 83 °C (`--max-gpu-temp`). The training time above is for a single consumer GPU (about 11 min per epoch).
 
 Reference results for `dino_wm_ms5k.pt` on the 375 test episodes: the block position read from predicted tokens is off by 0.79 cm after 3 steps and 1.20 cm after 10 steps (the MLP is off by 0.17 and 0.52 cm; copying the current frame by 2.39 and 5.79 cm). About 0.73 cm of that is the floor of the probe that reads the block position from tokens.
 
-Visual MPC with the token cost solves 0 of 10 tasks on both suites (`renders/visual_mpc_ms5k_standard.png`, `renders/visual_mpc_ms5k_hard.png`). The arm moves to its pose in the goal image, but the block barely moves: the block covers only 2–3 of the 64 tokens, so matching the arm lowers the cost far more than pushing the block. Two costs isolate the cause:
+Visual MPC with `dino_wm_ms5k.pt` and the token cost solves 0 of 10 tasks on both suites (`renders/visual_mpc_ms5k_standard.png`, `renders/visual_mpc_ms5k_hard.png`). The arm moves to its pose in the goal image, but the block barely moves: the block covers only 2–3 of the 64 tokens, so matching the arm lowers the cost far more than pushing the block. The other costs (`--cost`):
 
-- `--cost probe` replaces the image cost with the block position a probe reads from the imagined tokens, compared with the goal. If planning succeeds with it, the world model is good enough and the image cost is the problem. The probe is trained once on the token dataset and cached next to the checkpoint.
-- `--cost weighted` keeps the goal image but weights the tokens that change when only the block moves (the block now and at the goal); all other tokens get `--weight-floor` (0.02).
+- `weighted` keeps the goal image but weights the tokens that change when only the block moves (the block now and at the goal); all other tokens get `--weight-floor` (0.02).
+- `probe` replaces the image cost with positions the token probe (`token_probe_2k.pt`, `--probe`) reads from the imagined tokens: the block's distance to the goal, plus a pull of the gripper toward the spot behind the block (`--ee-shaping` 0.15; 0 = block only). The goal position is read out of the goal image; `--goal-from true` gives the exact one. With `--ee-shaping 0 --goal-from true` it separates the world model's quality from the image cost's.
+- `contact` is `probe` with a contact prior: imagined block motion only counts while the gripper is within 8 cm and pushes it, so the planner cannot exploit a model that moves the block without contact. With `dino_wm_ms5k.pt` it solves 9 of the first 10 hard tasks, at about 40 s per MPC step on an M-series Mac; docs/ROADMAP.md has the full results.
 
 ## Shared Conventions (`sim/config.py`)
 

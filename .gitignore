@@ -26,16 +26,18 @@ runs/
 logs/
 /helper/
 
-# Shared trained weights: the frozen MLP baseline and the final DINO-WM.
-# Intermediate (_eNNN), ablation and older checkpoints stay local.
+# Shared trained weights: the frozen MLP baseline, the final DINO-WM, and the small planning
+# DINO-WM with its token probe (visual MPC). Intermediate (_eNNN), ablation and older checkpoints stay local.
 !/checkpoints/mlp_pos5000_e100.pt
 !/checkpoints/dino_wm_ms5k.pt
+!/checkpoints/dino_wm_small.pt
+!/checkpoints/token_probe_2k.pt
 
 # Generated renders and videos: keep only the final DINO-WM plots
 /renders/overhead/
 /renders/dino_wm*.png
 !/renders/dino_wm_ms5k_*.png
-/renders/visual_mpc_*.png
+/renders/visual_mpc*
 !/renders/visual_mpc_ms5k_standard.png
 !/renders/visual_mpc_ms5k_hard.png
 
