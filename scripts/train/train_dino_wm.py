@@ -149,7 +149,7 @@ def save_periodic(model, out, epoch, meta, min_free_gb):
 
 def main():
     parser = argparse.ArgumentParser(description="Train the DINO-WM token predictor.")
-    parser.add_argument("--data", type=Path, default=DATA_DIR / "token_dataset")
+    parser.add_argument("--data", type=Path, default=DATA_DIR / "token_dataset_5k")
     parser.add_argument("--out", type=Path, default=ROOT / "checkpoints" / "dino_wm.pt")
     parser.add_argument("--init", type=Path, default=None, help="start from this checkpoint's weights")
     parser.add_argument("--start-epoch", type=int, default=1,

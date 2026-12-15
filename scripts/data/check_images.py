@@ -109,7 +109,7 @@ def replay_visibility(model, seeds, crops, n_actions, push_prob):
 
 def main():
     parser = argparse.ArgumentParser(description="Validate an image pushing dataset.")
-    parser.add_argument("--dir", type=Path, default=DATA_DIR / "img_dataset", help="image dataset directory")
+    parser.add_argument("--dir", type=Path, default=DATA_DIR / "img_dataset_5k", help="image dataset directory")
     parser.add_argument(
         "--pos-dir",
         type=Path,

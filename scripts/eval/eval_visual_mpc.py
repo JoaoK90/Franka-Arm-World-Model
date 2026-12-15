@@ -16,6 +16,14 @@ position MLP on the same tasks.
 Usage:
     python scripts/eval/eval_visual_mpc.py --suite hard --trials 50
     python scripts/eval/eval_visual_mpc.py --suite hard --trials 5 --samples 256 --iters 4
+    python scripts/eval/eval_visual_mpc.py --suite standard --trials 10 --cost weighted
+    python scripts/eval/eval_visual_mpc.py --suite standard --trials 10 --cost probe
+
+Costs (--cost):
+    token     MSE between imagined tokens and the goal image's tokens (default)
+    weighted  the same MSE, weighted toward the tokens where the block is and where it must go
+    probe     block position read from imagined tokens by a probe, compared with the goal position;
+              a diagnostic that separates the world model's quality from the image cost's
 """
 import argparse
 import sys
@@ -76,35 +84,109 @@ def make_token_rollout(wm):
     return pack, rollout
 
 
-def make_token_cost(goal_z):
-    """Token MSE to the goal: final imagined frame plus a quarter of the mean over the horizon."""
+def make_token_cost(goal_z, weights=None):
+    """Token MSE to the goal: final imagined frame plus a quarter of the mean over the horizon.
+
+    weights: optional (N,) per-token weights; the cost becomes their weighted mean over tokens.
+    """
+    w = None if weights is None else weights / weights.sum()
+
     def cost_fn(z_pred, actions):
-        d = ((z_pred - goal_z) ** 2).mean(dim=(-1, -2))  # (K, H_plan)
+        per_token = ((z_pred - goal_z) ** 2).mean(dim=-1)  # (K, H_plan, N)
+        d = per_token.mean(dim=-1) if w is None else (per_token * w).sum(dim=-1)
         return d[:, -1] + 0.25 * d.mean(dim=-1)
     return cost_fn
 
 
-def run_trial(model, wm, encoder, rig, planner, task, max_steps=60, tol=0.020, goal_arm="behind"):
+def block_token_weights(z_start, z_goal_arm_start, floor):
+    """Per-token weights from the start frame vs the goal image with the arm left at its start pose.
+
+    Only the block differs between these two images, so the tokens that change are where the block is
+    now and where it must go. Every other token keeps a small floor weight.
+    """
+    change = ((z_start - z_goal_arm_start) ** 2).mean(dim=-1)  # (N,)
+    return (change / change.max()).clamp(min=floor)
+
+
+def load_block_probe(ckpt, meta, data_dir, n_frames, device):
+    """Block-position probe (ConvProbe) on real training tokens; cached next to the checkpoint."""
+    from scripts.eval.encoder_test import ConvProbe, train_conv_probe
+    from scripts.train.train_dino_wm import load_token_dataset
+
+    cache = ckpt.with_name(f"{ckpt.stem}_block_probe.pt")
+    if cache.exists():
+        payload = torch.load(cache, map_location=device, weights_only=False)
+        print(f"Block probe: {cache.name}")
+    else:
+        data_dir = Path(str(data_dir or meta.get("data_dir", "data/token_dataset_5k")).replace("\\", "/"))
+        if not data_dir.is_absolute():
+            data_dir = ROOT / data_dir
+        tokens, frames = load_token_dataset(data_dir)
+        is_train = np.concatenate([np.full(n, s == "train") for n, s in zip(frames["ep_len"], frames["ep_split"])])
+        tr = np.where(is_train)[0]
+        if len(tr) > n_frames:  # same subsample as the DINO-WM evaluation
+            tr = np.sort(np.random.default_rng(0).choice(tr, n_frames, replace=False))
+        print(f"Training block probe on {len(tr)} real training frames from {data_dir} ...", flush=True)
+        probe, y_mean, y_std = train_conv_probe(tokens[tr], frames["block_xy"][tr], device=device)
+        payload = {"state_dict": probe.state_dict(), "y_mean": y_mean, "y_std": y_std,
+                   "n_tokens": tokens.shape[1], "embed_dim": tokens.shape[2]}
+        torch.save(payload, cache)
+        print(f"Saved block probe: {cache.name}")
+    probe = ConvProbe(payload["embed_dim"], payload["n_tokens"]).to(device)
+    probe.load_state_dict(payload["state_dict"])
+    probe.eval()
+    y_mean = torch.as_tensor(payload["y_mean"], dtype=torch.float32, device=device)
+    y_std = torch.as_tensor(payload["y_std"], dtype=torch.float32, device=device)
+    return probe, y_mean, y_std
+
+
+def make_probe_cost(wm, block_probe, goal_xy):
+    """Squared distance (m^2) between the block position the probe reads from imagined tokens and the goal."""
+    probe, y_mean, y_std = block_probe
+    goal = torch.as_tensor(goal_xy, dtype=torch.float32, device=y_mean.device)
+
+    def cost_fn(z_pred, actions):
+        k, h = z_pred.shape[:2]
+        with torch.no_grad():
+            xy = probe(wm.denormalize(z_pred.float()).flatten(0, 1)).view(k, h, 2) * y_std + y_mean
+        d = ((xy - goal) ** 2).sum(dim=-1)  # (K, H_plan)
+        return d[:, -1] + 0.25 * d.mean(dim=-1)
+    return cost_fn
+
+
+def run_trial(model, wm, encoder, rig, planner, task, max_steps=60, tol=0.020, goal_arm="behind",
+              cost="token", block_probe=None, weight_floor=0.02):
     _, goal_xy, _ = task
     data, target, q = start_task(model, task)
     device = planner.device
 
+    def encode(img):
+        return wm.normalize(encoder.encode_images(img[None], crop=None).to(device))[0]
+
     def observe():
         img = rig.capture(data)[VISION_CAMERA]
-        z = wm.normalize(encoder.encode_images(img[None], crop=None).to(device))[0]
-        return img, z
+        return img, encode(img)
 
     goal_img = render_goal(model, data, rig, task, q, goal_arm)
-    goal_z = wm.normalize(encoder.encode_images(goal_img[None], crop=None).to(device))[0]
-    cost_fn = make_token_cost(goal_z)
+    goal_z = encode(goal_img)
+    start_img, z = observe()
+    n_block_tokens = None
+    if cost == "token":
+        cost_fn = make_token_cost(goal_z)
+    elif cost == "weighted":
+        weights = block_token_weights(z, encode(render_goal(model, data, rig, task, q, "start")), weight_floor)
+        n_block_tokens = int((weights > 0.5).sum())
+        cost_fn = make_token_cost(goal_z, weights)
+    else:
+        cost_fn = make_probe_cost(wm, block_probe, goal_xy)
     pack, rollout = make_token_rollout(wm)
 
-    start_img, z = observe()
     z_hist = z[None].repeat(wm.history, 1, 1)
     a_hist = torch.zeros(wm.history - 1, 2, device=device)
     planner.reset()
 
     block_traj = [data.body("red_block").xpos[:2].copy()]
+    ee_traj = [target[:2].copy()]
     plan_times = []
     for step in range(max_steps):
         dist = float(np.linalg.norm(data.body("red_block").xpos[:2] - goal_xy))
@@ -119,6 +201,7 @@ def run_trial(model, wm, encoder, rig, planner, task, max_steps=60, tol=0.020, g
         q = solve_ik(model, data, target, q)
         move_joints_smooth(model, data, q, ACTION_DT)
         block_traj.append(data.body("red_block").xpos[:2].copy())
+        ee_traj.append(target[:2].copy())
 
         a_exec = torch.as_tensor(target[:2] - old_xy, dtype=torch.float32, device=device)
         _, z = observe()
@@ -131,7 +214,8 @@ def run_trial(model, wm, encoder, rig, planner, task, max_steps=60, tol=0.020, g
     dist = float(np.linalg.norm(data.body("red_block").xpos[:2] - goal_xy))
     return {
         "success": dist <= tol, "dist": dist, "steps": step, "plan_ms": plan_times,
-        "traj": np.asarray(block_traj), "goal": goal_xy, "images": (start_img, goal_img, final_img),
+        "traj": np.asarray(block_traj), "ee_traj": np.asarray(ee_traj), "goal": goal_xy, "images": (start_img, goal_img, final_img),
+        "n_block_tokens": n_block_tokens,
     }
 
 
@@ -150,6 +234,7 @@ def plot_results(results, out_path, title):
     ax = fig.add_subplot(grid[:, 3])
     for r in results:
         color = "#2ca02c" if r["success"] else "#d62728"
+        ax.plot(r["ee_traj"][:, 0], r["ee_traj"][:, 1], ":", color="gray", alpha=0.6, linewidth=1)
         ax.plot(r["traj"][:, 0], r["traj"][:, 1], "-", color=color, alpha=0.7, linewidth=1.5)
         ax.scatter([r["traj"][0, 0]], [r["traj"][0, 1]], color="black", s=14, zorder=4)
         ax.scatter([r["goal"][0]], [r["goal"][1]], color=color, marker="*", s=80, zorder=5)
@@ -158,7 +243,7 @@ def plot_results(results, out_path, title):
     ax.set_aspect("equal")
     ax.set_xlabel("x (m)")
     ax.set_ylabel("y (m)")
-    ax.set_title(title, fontsize=10)
+    ax.set_title(title + "\nblock: solid, gripper: dotted", fontsize=10)
     ax.grid(alpha=0.3)
     fig.tight_layout()
     fig.savefig(out_path, dpi=120)
@@ -167,12 +252,19 @@ def plot_results(results, out_path, title):
 
 def main():
     parser = argparse.ArgumentParser(description="Visual MPC benchmark with DINO-WM.")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_ms5k.pt")
     parser.add_argument("--suite", choices=["standard", "hard"], default="hard")
     parser.add_argument("--trials", type=int, default=50)
     parser.add_argument("--max-steps", type=int, default=60)
     parser.add_argument("--tol", type=float, default=0.020, help="success distance to the goal (m)")
     parser.add_argument("--goal-arm", choices=["behind", "start"], default="behind")
+    parser.add_argument("--cost", choices=["token", "weighted", "probe"], default="token",
+                        help="token: MSE to the goal tokens | weighted: same, weighted toward the block's tokens | "
+                             "probe: probe-read block position vs the goal (diagnostic)")
+    parser.add_argument("--weight-floor", type=float, default=0.02, help="weighted cost: weight of non-block tokens")
+    parser.add_argument("--data", type=Path, default=None,
+                        help="probe cost: token dataset for the probe (default: the checkpoint's)")
+    parser.add_argument("--probe-frames", type=int, default=26000, help="probe cost: training frames for the probe")
     parser.add_argument("--horizon", type=int, default=10)
     parser.add_argument("--samples", type=int, default=512)
     parser.add_argument("--elites", type=int, default=32)
@@ -189,22 +281,27 @@ def main():
     planner = CEMPlanner(horizon=args.horizon, num_samples=args.samples, num_elites=args.elites,
                          num_iters=args.iters, device=device)
     tasks = sample_tasks(args.trials, seed=100, suite=args.suite)
-    plot = args.plot or RENDERS_DIR / f"visual_mpc_{args.suite}.png"
+    suffix = "" if args.cost == "token" else f"_{args.cost}"
+    plot = args.plot or RENDERS_DIR / f"visual_mpc_{args.suite}{suffix}.png"
+    block_probe = (load_block_probe(args.ckpt, meta, args.data, args.probe_frames, device)
+                   if args.cost == "probe" else None)
 
     print(f"=== Visual MPC with DINO-WM ({args.suite}: {args.trials} tasks, success <= {100 * args.tol:g} cm, "
-          f"max {args.max_steps} steps, goal arm: {args.goal_arm}) ===")
+          f"max {args.max_steps} steps, goal arm: {args.goal_arm}, cost: {args.cost}) ===")
     print(f"CEM: horizon {args.horizon}, {args.samples} samples, {args.elites} elites, {args.iters} iterations | "
-          f"{args.ckpt.name} (epoch {meta.get('best_epoch')})\n", flush=True)
+          f"{args.ckpt.name} (epoch {meta.get('best_epoch') or meta.get('epoch')})\n", flush=True)
 
     results = []
     t_start = time.time()
     for i, task in enumerate(tasks):
-        r = run_trial(model, wm, encoder, rig, planner, task, args.max_steps, args.tol, args.goal_arm)
+        r = run_trial(model, wm, encoder, rig, planner, task, args.max_steps, args.tol, args.goal_arm,
+                      args.cost, block_probe, args.weight_floor)
         results.append(r)
         start_d = np.linalg.norm(r["traj"][0] - r["goal"])
+        extra = f" | block tokens {r['n_block_tokens']:2d}" if r["n_block_tokens"] is not None else ""
         print(f"task {i:2d} | {'OK  ' if r['success'] else 'FAIL'} | start {100 * start_d:5.1f} cm -> "
               f"final {100 * r['dist']:5.1f} cm | {r['steps']:2d} steps | "
-              f"plan {np.mean(r['plan_ms']) if r['plan_ms'] else 0:5.0f} ms | "
+              f"plan {np.mean(r['plan_ms']) if r['plan_ms'] else 0:5.0f} ms{extra} | "
               f"success so far {100 * np.mean([x['success'] for x in results]):5.1f}% | "
               f"{(time.time() - t_start) / 60:5.1f} min", flush=True)
 
@@ -214,7 +311,7 @@ def main():
     print(f"\nSuccess {100 * succ:.1f}% | final distance mean {100 * dists.mean():.2f} cm, "
           f"median {100 * np.median(dists):.2f} cm | mean steps {np.mean([r['steps'] for r in results]):.1f} | "
           f"plan {times.mean():.0f} ms/step")
-    plot_results(results, plot, f"Visual MPC, DINO-WM ({args.suite}): {100 * succ:.0f}% success")
+    plot_results(results, plot, f"Visual MPC ({args.suite}, {args.cost} cost): {100 * succ:.0f}% success")
     print(f"Saved plot: {plot}")
     rig.close()
 

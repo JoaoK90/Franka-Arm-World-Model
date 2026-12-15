@@ -125,13 +125,19 @@ python scripts/train/train_dino_wm.py --data data/token_dataset_5k --rollout-ste
 python scripts/eval/eval_dino_wm.py --ckpt checkpoints/dino_wm_ms5k.pt \
     --data data/token_dataset_5k --plot renders/dino_wm_ms5k_eval.png                           # [check]
 
-# 9. [optional] Visual MPC: CEM over DINO-WM toward a goal image (experimental: no hard task solved yet)
-python scripts/eval/eval_visual_mpc.py --ckpt checkpoints/dino_wm_ms5k.pt --trials 10 --samples 256 --elites 24 --iters 3
+# 9. [optional] Visual MPC: CEM over DINO-WM toward a goal image (experimental: no task solved yet)
+python scripts/eval/eval_visual_mpc.py --ckpt checkpoints/dino_wm_ms5k.pt --suite standard --trials 10 \
+    --samples 256 --elites 24 --iters 3                                   # --cost token (default) | weighted | probe
 ```
 
-Training saves a checkpoint every 5 epochs (`<name>_eNNN.pt`) and can resume from one with `--init <checkpoint> --start-epoch <N+1>`. It pauses while the GPU is above 83 °C (`--max-gpu-temp`). The training time above was measured on a laptop RTX 5060 limited to 40 W (10.6 min per epoch).
+Training saves a checkpoint every 5 epochs (`<name>_eNNN.pt`) and can resume from one with `--init <checkpoint> --start-epoch <N+1>`. It pauses while the GPU is above 83 °C (`--max-gpu-temp`). The training time above is for a single consumer GPU (about 11 min per epoch).
 
 Reference results for `dino_wm_ms5k.pt` on the 375 test episodes: the block position read from predicted tokens is off by 0.79 cm after 3 steps and 1.20 cm after 10 steps (the MLP is off by 0.17 and 0.52 cm; copying the current frame by 2.39 and 5.79 cm). About 0.73 cm of that is the floor of the probe that reads the block position from tokens.
+
+Visual MPC with the token cost solves 0 of 10 tasks on both suites (`renders/visual_mpc_ms5k_standard.png`, `renders/visual_mpc_ms5k_hard.png`). The arm moves to its pose in the goal image, but the block barely moves: the block covers only 2–3 of the 64 tokens, so matching the arm lowers the cost far more than pushing the block. Two costs isolate the cause:
+
+- `--cost probe` replaces the image cost with the block position a probe reads from the imagined tokens, compared with the goal. If planning succeeds with it, the world model is good enough and the image cost is the problem. The probe is trained once on the token dataset and cached next to the checkpoint.
+- `--cost weighted` keeps the goal image but weights the tokens that change when only the block moves (the block now and at the goal); all other tokens get `--weight-floor` (0.02).
 
 ## Shared Conventions (`sim/config.py`)
 

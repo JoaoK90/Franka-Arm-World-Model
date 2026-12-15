@@ -43,7 +43,7 @@ from sim.robot import (
 
 def main():
     parser = argparse.ArgumentParser(description="Interactive CEM + MLP World Model MPC demo.")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "mlp_wm.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "mlp_pos5000_e100.pt")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--goal", type=float, nargs=2, default=None, metavar=("GX", "GY"))
     parser.add_argument("--max-steps", type=int, default=80)

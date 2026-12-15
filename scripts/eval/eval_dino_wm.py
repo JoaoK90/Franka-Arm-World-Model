@@ -79,7 +79,7 @@ def mlp_rollout(mlp, frames, st, device):
 def main():
     parser = argparse.ArgumentParser(description="Evaluate DINO-WM vs. the MLP world model.")
     parser.add_argument("--data", type=Path, default=None, help="default: the dataset the checkpoint was trained on")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_ms5k.pt")
     parser.add_argument("--mlp", type=Path, default=ROOT / "checkpoints" / "mlp_pos5000_e100.pt")
     parser.add_argument("--probe-frames", type=int, default=26000, help="training frames for the block probe")
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "dino_wm_eval.png")
@@ -88,7 +88,7 @@ def main():
 
     device = get_device(args.device)
     model, meta = TokenPredictor.load_checkpoint(args.ckpt, device=device)
-    args.data = args.data or Path(meta.get("data_dir", DATA_DIR / "token_dataset"))
+    args.data = args.data or Path(meta.get("data_dir", DATA_DIR / "token_dataset_5k"))
     tokens_np, frames = load_token_dataset(args.data)
     tokens = torch.from_numpy(np.ascontiguousarray(tokens_np))  # stays in RAM; batches go to the GPU
     actions = torch.from_numpy(frames["actions"]).to(device)

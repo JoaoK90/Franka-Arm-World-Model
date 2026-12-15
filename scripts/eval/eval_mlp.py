@@ -8,7 +8,7 @@ Reports:
 
 Usage:
     python scripts/eval/eval_mlp.py
-    python scripts/eval/eval_mlp.py --ckpt checkpoints/mlp_wm.pt
+    python scripts/eval/eval_mlp.py --ckpt checkpoints/mlp_pos5000_e100.pt
 """
 import argparse
 import sys
@@ -81,7 +81,7 @@ def plot_sample_rollouts(model, test_episodes, device, out_path, horizon=10, n_s
 
 def main():
     parser = argparse.ArgumentParser(description="Evaluate trained MLP World Model.")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "mlp_wm.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "mlp_pos5000_e100.pt")
     parser.add_argument("--data", type=Path, default=DATA_DIR / "pos_dataset")
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "mlp_rollouts.png")
     parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")

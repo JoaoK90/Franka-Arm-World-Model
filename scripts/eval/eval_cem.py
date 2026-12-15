@@ -195,7 +195,7 @@ def plot_summary(results, sample_trajs, out_path, tol=0.020, suite="standard"):
 
 def main():
     parser = argparse.ArgumentParser(description="Benchmark CEM planner on MLP World Model.")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "mlp_wm.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "mlp_pos5000_e100.pt")
     parser.add_argument("--trials", type=int, default=30, help="number of random start/goal tasks")
     parser.add_argument("--max-steps", type=int, default=60)
     parser.add_argument("--suite", choices=["standard", "hard"], default="standard")

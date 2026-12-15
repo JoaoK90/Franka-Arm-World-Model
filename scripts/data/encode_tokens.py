@@ -39,9 +39,9 @@ def mlp_split(pos_dir, seed=0):
 
 def main():
     parser = argparse.ArgumentParser(description="Encode image episodes into frozen DINOv2 tokens.")
-    parser.add_argument("--images", type=Path, default=DATA_DIR / "img_dataset")
+    parser.add_argument("--images", type=Path, default=DATA_DIR / "img_dataset_5k")
     parser.add_argument("--pos", type=Path, default=DATA_DIR / "pos_dataset", help="dataset that defines the split")
-    parser.add_argument("--out", type=Path, default=DATA_DIR / "token_dataset")
+    parser.add_argument("--out", type=Path, default=DATA_DIR / "token_dataset_5k")
     parser.add_argument("--model", type=str, default="dinov2_vits14")
     parser.add_argument("--pool", type=int, default=8, help="token grid (8 -> 8x8); 0 = full 16x16")
     parser.add_argument("--split-seed", type=int, default=0)

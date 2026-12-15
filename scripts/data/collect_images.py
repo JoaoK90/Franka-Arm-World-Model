@@ -84,7 +84,7 @@ def main():
         default=min(4, os.cpu_count() or 1),
         help="number of parallel worker processes",
     )
-    parser.add_argument("--out", type=Path, default=DATA_DIR / "img_dataset", help="output directory")
+    parser.add_argument("--out", type=Path, default=DATA_DIR / "img_dataset_5k", help="output directory")
     args = parser.parse_args()
 
     out_dir = args.out

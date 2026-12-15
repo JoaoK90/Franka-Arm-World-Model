@@ -14,7 +14,7 @@ Saves summary figure to renders/encoder_test.png.
 
 Usage:
     python scripts/eval/encoder_test.py
-    python scripts/eval/encoder_test.py --dataset data/img_dataset
+    python scripts/eval/encoder_test.py --dataset data/img_dataset_5k --dataset-frames 30000
 """
 import argparse
 import sys
@@ -82,8 +82,8 @@ class ConvProbe(nn.Module):
         return self.head(h)
 
 
-def fit_conv_probe(feats_train, y_train, feats_test, y_test, device=None, steps=4000, batch_size=256):
-    """Train ConvProbe on (N, G*G, D) patch tokens and return test RMSE (cm) + predictions.
+def train_conv_probe(feats_train, y_train, device=None, steps=4000, batch_size=256):
+    """Train ConvProbe on (N, G*G, D) patch tokens; returns (probe, y_mean, y_std) for de-normalizing outputs.
 
     Features stay on the CPU (numpy or torch, fp16 is fine) and move to the device one mini-batch
     at a time, so the probe can train on every frame of the image dataset.
@@ -96,7 +96,6 @@ def fit_conv_probe(feats_train, y_train, feats_test, y_test, device=None, steps=
 
     xtr = torch.as_tensor(feats_train)
     ytr_n = torch.from_numpy((y_train - y_mean) / y_std).float()
-    xte = torch.as_tensor(feats_test)
 
     torch.manual_seed(0)
     probe = ConvProbe(embed_dim, n_tokens).to(device)
@@ -114,6 +113,14 @@ def fit_conv_probe(feats_train, y_train, feats_test, y_test, device=None, steps=
         sched.step()
 
     probe.eval()
+    return probe, y_mean, y_std
+
+
+def fit_conv_probe(feats_train, y_train, feats_test, y_test, device=None, steps=4000, batch_size=256):
+    """Train ConvProbe on (N, G*G, D) patch tokens and return test RMSE (cm) + predictions."""
+    device = get_device(device)
+    probe, y_mean, y_std = train_conv_probe(feats_train, y_train, device, steps, batch_size)
+    xte = torch.as_tensor(feats_test)
     with torch.no_grad():
         chunks = [probe(xte[i : i + 1024].to(device).float()).cpu() for i in range(0, len(xte), 1024)]
         pred_te = torch.cat(chunks).numpy() * y_std + y_mean
