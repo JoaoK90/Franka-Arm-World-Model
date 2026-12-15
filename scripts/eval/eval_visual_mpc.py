@@ -106,7 +106,7 @@ def plot_results(results, out_path, title):
 
 def main():
     parser = argparse.ArgumentParser(description="Visual MPC benchmark with DINO-WM.")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_ms5k.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_small.pt")
     parser.add_argument("--suite", choices=TASK_SUITES, default="hard")
     parser.add_argument("--trials", type=int, default=50)
     parser.add_argument("--max-steps", type=int, default=60)
@@ -114,7 +114,7 @@ def main():
     parser.add_argument("--goal-arm", choices=GOAL_ARM_POSES, default="behind")
     parser.add_argument("--cost", choices=VISUAL_COSTS, default="token")
     parser.add_argument("--weight-floor", type=float, default=WEIGHT_FLOOR, help="weighted cost: weight of non-block tokens")
-    parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe.pt",
+    parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe_2k.pt",
                         help="token probe for the probe costs and for perturbation detection")
     parser.add_argument("--ee-shaping", type=float, default=0.15,
                         help="probe costs: pull toward the pushing spot behind the block; 0 = block-only cost")

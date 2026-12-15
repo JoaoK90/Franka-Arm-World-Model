@@ -47,8 +47,8 @@ from sim.utils import save_gif, side_by_side
 
 def main():
     parser = argparse.ArgumentParser(description="Visual MPC demo (DINO-WM + CEM, camera only).")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_ms5k.pt")
-    parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_small.pt")
+    parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe_2k.pt")
     parser.add_argument("--cost", choices=VISUAL_COSTS, default="contact")
     parser.add_argument("--goal-arm", choices=GOAL_ARM_POSES, default="behind", help="arm pose in the goal image")
     parser.add_argument("--ee-shaping", type=float, default=0.15)
