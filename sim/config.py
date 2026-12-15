@@ -36,6 +36,7 @@ OVERHEAD_CROP = (130, 410, 180, 460)  # (y0, y1, x0, x1) square workspace crop
 FRONT_CROP = (189, 419, 258, 488)     # (y0, y1, x0, x1) square workspace crop of the side camera
 IMG_SIZE = 224
 PARK_XY = (0.36, -0.20)               # fixed arm parking position for goal images
+ARM_GEOM_GROUP = 2                    # Panda visual meshes (MuJoCo Menagerie) live in geom group 2
 
 # Vision camera: the one view used by the image dataset, the encoder and visual MPC.
 # "front" (side view) sees the block in almost every pushing frame but compresses depth (y) about 2x;

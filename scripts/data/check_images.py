@@ -26,6 +26,7 @@ from PIL import Image
 from sim.camera import project_to_image
 from sim.config import (
     ACTION_DT,
+    ARM_GEOM_GROUP,
     CAM_HEIGHT,
     CAM_WIDTH,
     DATA_DIR,
@@ -39,7 +40,6 @@ from sim.policy import run_episode
 from sim.robot import load_model
 
 BLOCK_CENTER_Z = 0.02  # 4 cm cube resting on the table
-ARM_GEOM_GROUP = 2     # Panda visual meshes (MuJoCo Menagerie) live in geom group 2
 
 
 def red_mask(images):

@@ -17,11 +17,14 @@ import numpy as np
 import torch
 
 from planning.costs import make_probe_push_cost, make_token_goal_cost
-from sim.config import TIP_Z, VISION_CAMERA, X_RANGE, Y_RANGE
+from sim.config import ARM_GEOM_GROUP, CAM_HEIGHT, CAM_WIDTH, TIP_Z, VISION_CAMERA, X_RANGE, Y_RANGE
 from sim.robot import set_block_pose, solve_ik
 
 VISUAL_COSTS = ("token", "probe", "contact")
 GOAL_ARM_POSES = ("behind", "start")
+GOAL_TIP_OFFSET = 0.045    # m from the block center to the gripper tip in a "behind" goal image
+GOAL_MIN_VISIBLE = 0.8     # share of the block a "behind" goal image must show (render_goal_image)
+GOAL_SPOTS_DEG = (0, 45, -45, 90, -90, 135, -135, 180)  # gripper spots around the block, 0 = behind
 
 # "contact" cost: imagined block motion only counts near the gripper (planning.costs.gate_block_motion).
 # Pushing steps in the data start with the gripper < 7 cm from the block; 8 cm leaves room for probe error.
@@ -116,11 +119,31 @@ def probe_block_surprise(probe, wm):
     return surprise
 
 
+def block_visible_fraction(model, data, renderer, camera, crop):
+    """Share of the block's pixels in `camera`'s crop that the arm leaves visible.
+
+    `renderer` must have segmentation rendering enabled; `data` must be after mj_forward.
+    """
+    block_geom = model.body_geomadr[model.body("red_block").id]
+    pixels = []
+    for show_arm in (True, False):
+        option = mujoco.MjvOption()
+        option.geomgroup[ARM_GEOM_GROUP] = int(show_arm)
+        renderer.update_scene(data, camera=camera, scene_option=option)
+        y0, y1, x0, x1 = crop
+        seg = renderer.render()[y0:y1, x0:x1]
+        pixels.append(int(np.sum((seg[..., 0] == block_geom) & (seg[..., 1] == int(mujoco.mjtObj.mjOBJ_GEOM)))))
+    return pixels[0] / pixels[1] if pixels[1] else 0.0
+
+
 def render_goal_image(model, data, rig, task, q, arm_pose="behind", camera=VISION_CAMERA):
     """Render the goal image: the current scene (`data`, arm at joint config `q`) with the block at the goal.
 
     "behind": the gripper stands just behind the block at the goal, on the side it pushes from, as
-              right after a straight push. "start": the gripper stays where it is.
+              right after a straight push. If the arm would hide the block from the camera there (pushes
+              away from the camera), it stands at the nearest spot around the block that leaves at least
+              GOAL_MIN_VISIBLE of the block in view: a goal image must show where the block goes.
+    "start":  the gripper stays where it is.
     Uses a scratch MjData, so `data` is not touched.
     """
     if arm_pose not in GOAL_ARM_POSES:
@@ -131,8 +154,24 @@ def render_goal_image(model, data, rig, task, q, arm_pose="behind", camera=VISIO
     set_block_pose(model, g, float(goal_xy[0]), float(goal_xy[1]), byaw)
     if arm_pose == "behind":
         push_dir = (goal_xy - np.array([bx, by])) / np.linalg.norm(goal_xy - np.array([bx, by]))
-        tip = np.clip(goal_xy - 0.045 * push_dir, [X_RANGE[0], Y_RANGE[0]], [X_RANGE[1], Y_RANGE[1]])
-        g.qpos[:7] = solve_ik(model, g, np.array([tip[0], tip[1], TIP_Z]), q)
+        seg = mujoco.Renderer(model, height=CAM_HEIGHT, width=CAM_WIDTH)
+        seg.enable_segmentation_rendering()
+        try:
+            best = (-1.0, None)
+            for deg in GOAL_SPOTS_DEG:  # spots around the block, nearest to "behind" first
+                c, s = np.cos(np.deg2rad(deg)), np.sin(np.deg2rad(deg))
+                d = np.array([c * push_dir[0] - s * push_dir[1], s * push_dir[0] + c * push_dir[1]])
+                tip = np.clip(goal_xy - GOAL_TIP_OFFSET * d, [X_RANGE[0], Y_RANGE[0]], [X_RANGE[1], Y_RANGE[1]])
+                g.qpos[:7] = solve_ik(model, g, np.array([tip[0], tip[1], TIP_Z]), q)
+                mujoco.mj_forward(model, g)
+                visible = block_visible_fraction(model, g, seg, camera, rig.cameras[camera])
+                if visible > best[0]:
+                    best = (visible, g.qpos[:7].copy())
+                if visible >= GOAL_MIN_VISIBLE:
+                    break
+        finally:
+            seg.close()
+        g.qpos[:7] = best[1]
     mujoco.mj_forward(model, g)
     return rig.capture(g)[camera]
 
