@@ -2,7 +2,8 @@
 
 `traj` holds z-scored tokens (TokenPredictor space), the current frame first.
 
-    make_token_goal_cost     token distance to the goal image (pure DINO-WM)
+    make_token_goal_cost     token distance to the goal image (pure DINO-WM), optionally weighted per
+                             token (block_token_weights: toward the block's tokens)
     make_probe_push_cost     read (ee, block) positions out of the tokens with a probe, then
                              the MLP benchmark's position cost (planning.cem.make_position_push_cost)
 """
@@ -11,13 +12,29 @@ import torch
 from planning.cem import make_position_push_cost
 
 
-def make_token_goal_cost(goal_z, intermediate_weight=0.25):
-    """MSE to the goal image's z-scored tokens `goal_z` (N, D): final frame + a quarter of the mean over the plan."""
+def make_token_goal_cost(goal_z, intermediate_weight=0.25, weights=None):
+    """MSE to the goal image's z-scored tokens `goal_z` (N, D): final frame + a quarter of the mean over the plan.
+
+    `weights` (N,) optional per-token weights: the MSE becomes their weighted mean over tokens.
+    """
+    w = None if weights is None else weights / weights.sum()
+
     def cost_fn(traj, actions):
-        dist = ((traj[:, 1:] - goal_z) ** 2).mean(dim=(-2, -1))  # (S, K)
+        per_token = ((traj[:, 1:] - goal_z) ** 2).mean(dim=-1)  # (S, K, N)
+        dist = per_token.mean(dim=-1) if w is None else (per_token * w).sum(dim=-1)  # (S, K)
         return dist[:, -1] + intermediate_weight * dist.mean(dim=-1)
 
     return cost_fn
+
+
+def block_token_weights(z_start, z_goal_arm_start, floor):
+    """Per-token weights (N,) from the start frame and the goal image with the arm left at its start pose.
+
+    Only the block differs between these two images, so the tokens that change are where the block is
+    now and where it must go. Every other token keeps the small weight `floor`.
+    """
+    change = ((z_start - z_goal_arm_start) ** 2).mean(dim=-1)  # (N,)
+    return (change / change.max()).clamp(min=floor)
 
 
 def gate_block_motion(positions, contact_radius):

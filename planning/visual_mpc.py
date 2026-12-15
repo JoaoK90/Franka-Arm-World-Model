@@ -16,15 +16,16 @@ import mujoco
 import numpy as np
 import torch
 
-from planning.costs import make_probe_push_cost, make_token_goal_cost
+from planning.costs import block_token_weights, make_probe_push_cost, make_token_goal_cost
 from sim.config import ARM_GEOM_GROUP, CAM_HEIGHT, CAM_WIDTH, TIP_Z, VISION_CAMERA, X_RANGE, Y_RANGE
 from sim.robot import set_block_pose, solve_ik
 
-VISUAL_COSTS = ("token", "probe", "contact")
+VISUAL_COSTS = ("token", "weighted", "probe", "contact")
 GOAL_ARM_POSES = ("behind", "start")
 GOAL_TIP_OFFSET = 0.045    # m from the block center to the gripper tip in a "behind" goal image
 GOAL_MIN_VISIBLE = 0.8     # share of the block a "behind" goal image must show (render_goal_image)
 GOAL_SPOTS_DEG = (0, 45, -45, 90, -90, 135, -135, 180)  # gripper spots around the block, 0 = behind
+WEIGHT_FLOOR = 0.02       # "weighted" cost: weight of the tokens away from the block
 
 # "contact" cost: imagined block motion only counts near the gripper (planning.costs.gate_block_motion).
 # Pushing steps in the data start with the gripper < 7 cm from the block; 8 cm leaves room for probe error.
@@ -176,10 +177,22 @@ def render_goal_image(model, data, rig, task, q, arm_pose="behind", camera=VISIO
     return rig.capture(g)[camera]
 
 
-def make_visual_cost(name, goal_z, probe=None, predictor=None, goal_xy=None, ee_shaping=0.15):
+def goal_token_weights(model, data, rig, observer, task, q, floor=WEIGHT_FLOOR, camera=VISION_CAMERA):
+    """Per-token weights (N,) for the "weighted" cost, from the scene as it is now (the start of a task).
+
+    The current frame and the goal image with the arm left where it is differ only in the block, so the
+    tokens that change between them mark where the block is and where it must go (planning.costs).
+    """
+    z_now = observer.encode(rig.capture(data)[camera])
+    z_goal_arm_start = observer.encode(render_goal_image(model, data, rig, task, q, "start", camera))
+    return block_token_weights(z_now, z_goal_arm_start, floor)
+
+
+def make_visual_cost(name, goal_z, probe=None, predictor=None, goal_xy=None, ee_shaping=0.15, token_weights=None):
     """Cost for one task. Returns (cost_fn, goal position used by the cost or None).
 
     "token":   token distance to the goal image (pure DINO-WM, no probe).
+    "weighted": the same distance weighted per token by `token_weights` (goal_token_weights).
     "probe":   the position cost of the MLP benchmark (planning.cem.make_position_push_cost) on
                (ee, block) positions the probe reads out of the imagined frames. The goal position is
                read out of the goal image by the probe, unless `goal_xy` is given.
@@ -187,6 +200,10 @@ def make_visual_cost(name, goal_z, probe=None, predictor=None, goal_xy=None, ee_
     """
     if name == "token":
         return make_token_goal_cost(goal_z), None
+    if name == "weighted":
+        if token_weights is None:
+            raise ValueError('the "weighted" cost needs token_weights (goal_token_weights)')
+        return make_token_goal_cost(goal_z, weights=token_weights), None
     if name not in VISUAL_COSTS:
         raise ValueError(f"unknown visual cost {name!r}; expected one of {VISUAL_COSTS}")
     if goal_xy is None:

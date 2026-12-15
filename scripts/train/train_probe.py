@@ -11,7 +11,7 @@ dataset's test split is reported on its own.
 
 Usage:
     python scripts/train/train_probe.py
-    python scripts/train/train_probe.py --extra-data data/token_dataset_free
+    python scripts/train/train_probe.py --data data/token_dataset --extra-data data/token_dataset_free
 """
 import argparse
 import json
@@ -72,7 +72,7 @@ def print_report(title, r):
 
 def main():
     parser = argparse.ArgumentParser(description="Train the (ee, block) position probe on DINOv2 tokens.")
-    parser.add_argument("--data", type=Path, default=DATA_DIR / "token_dataset",
+    parser.add_argument("--data", type=Path, default=DATA_DIR / "token_dataset_5k",
                         help="main token dataset: its test split is the reported test set")
     parser.add_argument("--extra-data", type=Path, nargs="*", default=[],
                         help="extra token datasets whose training episodes are added")

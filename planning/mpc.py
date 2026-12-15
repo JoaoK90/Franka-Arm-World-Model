@@ -111,6 +111,7 @@ class TrialResult:
     block_traj: np.ndarray
     n_perturbations: int = 0
     frames: list = field(default_factory=list)
+    ee_traj: np.ndarray = None  # commanded gripper tip (x, y) at the start and after each step
 
 
 def run_trial(env, agent, observe, task, cost_fn, max_steps=60, perturb_step=None, tol=0.020, seed=0,
@@ -135,12 +136,12 @@ def run_trial(env, agent, observe, task, cost_fn, max_steps=60, perturb_step=Non
     observe.reset()
     agent.reset(cost_fn, seed=seed)
 
-    block_traj = [env.block_xy()]
+    block_traj, ee_traj = [env.block_xy()], [env.target[:2].copy()]
     frames = [record(env)] if record else []
 
     def result(success, dist, steps):
         return TrialResult(success, dist, steps, agent.plan_times_ms, np.asarray(block_traj),
-                           agent.n_perturbations, frames)
+                           agent.n_perturbations, frames, np.asarray(ee_traj))
 
     step = 0
     while alive and step < max_steps:
@@ -156,6 +157,7 @@ def run_trial(env, agent, observe, task, cost_fn, max_steps=60, perturb_step=Non
 
         alive = env.step(agent.act(state))
         block_traj.append(env.block_xy())
+        ee_traj.append(env.target[:2].copy())
         if record:
             frames.append(record(env))
         step += 1

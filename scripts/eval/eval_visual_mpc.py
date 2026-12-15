@@ -8,10 +8,13 @@ read from the simulator only to score success.
 
 Cost (--cost):
     token    token distance to the goal image (pure DINO-WM, default)
+    weighted the same distance, weighted toward the tokens where the block is and where it must go
+             (the tokens that change when only the block moves); the others get --weight-floor
     probe    the MLP benchmark's position cost on (ee, block) positions that the token probe
              (scripts/train/train_probe.py) reads out of the imagined frames; the goal position is
              read out of the goal image (--goal-from true gives the exact goal, as the MLP gets).
-             --ee-shaping as in eval_cem.py: 0 = block-only cost
+             --ee-shaping as in eval_cem.py: 0 = block-only cost. With --ee-shaping 0 --goal-from true it
+             is a diagnostic that separates the world model's quality from the image cost's
     contact  probe + contact prior: imagined block motion only counts near the gripper, so the
              planner cannot exploit a model that moves the block without contact
 
@@ -27,6 +30,8 @@ probe reads the block far from where the model predicted it, and replans from sc
 Usage:
     python scripts/eval/eval_visual_mpc.py --suite hard --trials 50
     python scripts/eval/eval_visual_mpc.py --suite hard --trials 5 --samples 256 --iters 4
+    python scripts/eval/eval_visual_mpc.py --suite standard --trials 10 --cost weighted
+    python scripts/eval/eval_visual_mpc.py --suite standard --trials 10 --cost probe --ee-shaping 0 --goal-from true
     python scripts/eval/eval_visual_mpc.py --cost contact --suite hard --trials 50 --perturb-step 15 --gifs 3
 """
 import argparse
@@ -53,8 +58,10 @@ from planning.mpc import POSITION_SURPRISE_M, MPCAgent, run_trial, summarize_tri
 from planning.visual_mpc import (
     GOAL_ARM_POSES,
     VISUAL_COSTS,
+    WEIGHT_FLOOR,
     TokenWorldModel,
     VisualObserver,
+    goal_token_weights,
     make_visual_cost,
     probe_block_surprise,
     render_goal_image,
@@ -81,6 +88,7 @@ def plot_results(results, out_path, title):
     ax = fig.add_subplot(grid[:, 3])
     for r in results:
         color = "#2ca02c" if r["success"] else "#d62728"
+        ax.plot(r["ee_traj"][:, 0], r["ee_traj"][:, 1], ":", color="gray", alpha=0.6, linewidth=1)
         ax.plot(r["traj"][:, 0], r["traj"][:, 1], "-", color=color, alpha=0.7, linewidth=1.5)
         ax.scatter([r["traj"][0, 0]], [r["traj"][0, 1]], color="black", s=14, zorder=4)
         ax.scatter([r["goal"][0]], [r["goal"][1]], color=color, marker="*", s=80, zorder=5)
@@ -98,13 +106,14 @@ def plot_results(results, out_path, title):
 
 def main():
     parser = argparse.ArgumentParser(description="Visual MPC benchmark with DINO-WM.")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_ms5k.pt")
     parser.add_argument("--suite", choices=TASK_SUITES, default="hard")
     parser.add_argument("--trials", type=int, default=50)
     parser.add_argument("--max-steps", type=int, default=60)
     parser.add_argument("--tol", type=float, default=0.020, help="success distance to the goal (m)")
     parser.add_argument("--goal-arm", choices=GOAL_ARM_POSES, default="behind")
     parser.add_argument("--cost", choices=VISUAL_COSTS, default="token")
+    parser.add_argument("--weight-floor", type=float, default=WEIGHT_FLOOR, help="weighted cost: weight of non-block tokens")
     parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe.pt",
                         help="token probe for the probe costs and for perturbation detection")
     parser.add_argument("--ee-shaping", type=float, default=0.15,
@@ -118,15 +127,18 @@ def main():
     parser.add_argument("--iters", type=int, default=5)
     parser.add_argument("--gifs", type=int, default=0, help="save GIFs (camera | goal image) of the first N trials")
     parser.add_argument("--gif-dir", type=Path, default=RENDERS_DIR / "visual_mpc")
-    parser.add_argument("--plot", type=Path, default=None, help="default: renders/visual_mpc_<suite>.png")
+    parser.add_argument("--plot", type=Path, default=None, help="default: renders/visual_mpc_<suite>[_<cost>].png")
     parser.add_argument("--json", type=Path, default=None, help="also save the summary and per-trial results")
     parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
 
+    use_probe = args.cost in ("probe", "contact") or args.perturb_step is not None
+    if use_probe and not args.probe.exists():
+        parser.error(f"no token probe at {args.probe}: train one with python scripts/train/train_probe.py")
+
     device = get_device(args.device)
     predictor, meta = TokenPredictor.load_checkpoint(args.ckpt, device=device)
     encoder = DinoEncoder(meta.get("encoder", "dinov2_vits14"), pool_grid=meta.get("grid", 8), device=device)
-    use_probe = args.cost != "token" or args.perturb_step is not None
     probe = load_probe(args.probe, device=device)[0] if use_probe else None
     model = load_model()
     env = PushEnv(model)
@@ -141,25 +153,31 @@ def main():
     else:
         agent = MPCAgent(planner, wm)
     tasks = sample_tasks(args.trials, seed=100, suite=args.suite)
-    plot = args.plot or RENDERS_DIR / f"visual_mpc_{args.suite}.png"
+    suffix = "" if args.cost == "token" else f"_{args.cost}"
+    plot = args.plot or RENDERS_DIR / f"visual_mpc_{args.suite}{suffix}.png"
 
     cost_note = f"cost: {args.cost}"
-    if args.cost != "token":
+    if args.cost in ("probe", "contact"):
         cost_note += f" (ee shaping {args.ee_shaping}, goal from {args.goal_from})"
+    elif args.cost == "weighted":
+        cost_note += f" (weight floor {args.weight_floor})"
     print(f"=== Visual MPC with DINO-WM ({args.suite}: {args.trials} tasks, success <= {100 * args.tol:g} cm, "
           f"max {args.max_steps} steps, goal arm: {args.goal_arm}, {cost_note}"
           + (f", perturbation at step {args.perturb_step}" if args.perturb_step is not None else "") + ") ===")
     print(f"CEM: horizon {args.horizon}, {args.samples} samples, {args.elites} elites, {args.iters} iterations | "
-          f"{args.ckpt.name} (epoch {meta.get('best_epoch')}, history {predictor.history})\n", flush=True)
+          f"{args.ckpt.name} (epoch {meta.get('best_epoch') or meta.get('epoch')}, history {predictor.history})\n",
+          flush=True)
 
     results, trials = [], []
     t_start = time.time()
     for i, task in enumerate(tasks):
         env.reset(task)  # the goal image shows the scene as it is at the start, block moved to the goal
         goal_img = render_goal_image(model, env.data, rig, task, env.q, args.goal_arm)
+        weights = (goal_token_weights(model, env.data, rig, observer, task, env.q, args.weight_floor)
+                   if args.cost == "weighted" else None)
         cost_fn, goal_used = make_visual_cost(args.cost, observer.encode(goal_img), probe, predictor,
                                               goal_xy=task.goal_xy if args.goal_from == "true" else None,
-                                              ee_shaping=args.ee_shaping)
+                                              ee_shaping=args.ee_shaping, token_weights=weights)
         r = run_trial(env, agent, observer, task, cost_fn, max_steps=args.max_steps, perturb_step=args.perturb_step,
                       tol=args.tol, seed=i, record=lambda e: rig.capture(e.data)[VISION_CAMERA])
         if i < args.gifs:
@@ -167,11 +185,13 @@ def main():
             save_gif(args.gif_dir / name, [side_by_side(f, goal_img) for f in r.frames], fps=6)
         trials.append(r)
         results.append({"success": r.success, "dist": r.final_dist, "steps": r.steps, "traj": r.block_traj,
-                        "goal": task.goal_xy, "images": (r.frames[0], goal_img, r.frames[-1])})
+                        "ee_traj": r.ee_traj, "goal": task.goal_xy, "images": (r.frames[0], goal_img, r.frames[-1])})
         r.frames.clear()
 
         start_d = np.linalg.norm(r.block_traj[0] - task.goal_xy)
         note = f" | {r.n_perturbations} replans" if probe is not None else ""
+        if weights is not None:
+            note += f" | block tokens {int((weights > 0.5).sum()):2d}"
         if goal_used is not None:
             note += f" | goal read {100 * np.linalg.norm(goal_used - task.goal_xy):.1f} cm off"
         print(f"task {i:2d} | {'OK  ' if r.success else 'FAIL'} | start {100 * start_d:5.1f} cm -> "
@@ -186,13 +206,14 @@ def main():
           f"median {100 * np.median(dists):.2f} cm | mean steps {summary['mean_steps']:.1f} | "
           f"plan {summary['mean_plan_ms']:.0f} ms/step")
     plot_results(results, plot, f"Visual MPC, DINO-WM ({args.suite}, {args.cost} cost)\n"
-                                f"{100 * summary['success_rate']:.0f}% success")
+                                f"{100 * summary['success_rate']:.0f}% success | block: solid, gripper: dotted")
     print(f"Saved plot: {plot}")
     if args.json is not None:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps({
             "suite": args.suite, "trials": args.trials, "max_steps": args.max_steps, "tol": args.tol,
             "cost": args.cost, "ee_shaping": args.ee_shaping, "goal_from": args.goal_from, "goal_arm": args.goal_arm,
+            "weight_floor": args.weight_floor if args.cost == "weighted" else None,
             "perturb_step": args.perturb_step, "checkpoint": str(args.ckpt), "history": predictor.history,
             "cem": {"horizon": args.horizon, "samples": args.samples, "elites": args.elites, "iters": args.iters},
             "summary": {**summary, "median_dist_cm": 100 * float(np.median(dists))},

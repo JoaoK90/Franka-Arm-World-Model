@@ -33,6 +33,7 @@ from planning.visual_mpc import (
     VISUAL_COSTS,
     TokenWorldModel,
     VisualObserver,
+    goal_token_weights,
     make_visual_cost,
     probe_block_surprise,
     render_goal_image,
@@ -46,7 +47,7 @@ from sim.utils import save_gif, side_by_side
 
 def main():
     parser = argparse.ArgumentParser(description="Visual MPC demo (DINO-WM + CEM, camera only).")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_ms5k.pt")
     parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe.pt")
     parser.add_argument("--cost", choices=VISUAL_COSTS, default="contact")
     parser.add_argument("--goal-arm", choices=GOAL_ARM_POSES, default="behind", help="arm pose in the goal image")
@@ -62,6 +63,8 @@ def main():
     parser.add_argument("--gif", type=Path, default=RENDERS_DIR / "visual_mpc_demo.gif")
     parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
+    if not args.probe.exists():
+        parser.error(f"no token probe at {args.probe}: train one with python scripts/train/train_probe.py")
 
     device = get_device(args.device)
     predictor, meta = TokenPredictor.load_checkpoint(args.ckpt, device=device)
@@ -79,8 +82,9 @@ def main():
     task = sample_tasks(args.task + 1, seed=100, suite=args.suite)[args.task]
     env.reset(task)  # the goal image shows the start scene with the block moved to the goal
     goal_image = render_goal_image(model, env.data, rig, task, env.q, args.goal_arm)
+    weights = goal_token_weights(model, env.data, rig, observer, task, env.q) if args.cost == "weighted" else None
     cost_fn, goal_read = make_visual_cost(args.cost, observer.encode(goal_image), probe, predictor,
-                                          ee_shaping=args.ee_shaping)
+                                          ee_shaping=args.ee_shaping, token_weights=weights)
     print(f"Task {args.task} ({args.suite}): block {np.round(task.block_pose[:2], 3)} -> goal "
           f"{task.goal_xy.round(3)} | cost={args.cost}, goal arm={args.goal_arm} | device={device}")
     if goal_read is not None:
