@@ -45,9 +45,10 @@ class CEMPlanner:
         """Plan an action sequence of shape (H, action_dim) from `state_0`.
 
         Args:
-            state_0:    1D tensor of shape (state_dim,) on `self.device`
-            rollout_fn: callable (states_0 [K, D], actions [K, H, A]) -> traj [K, H+1, D]
-            cost_fn:    callable (traj [K, H+1, D], actions [K, H, A]) -> costs [K]
+            state_0:    tensor of any shape S on `self.device`, e.g. (6,) for the MLP
+                        or (64, 384) for a DINO token grid
+            rollout_fn: callable (states_0 [K, *S], actions [K, H, A]) -> traj [K, H+1, *S]
+            cost_fn:    callable (traj [K, H+1, *S], actions [K, H, A]) -> costs [K]
             warm_start: shift previous elite mean by 1 step if available
         Returns:
             best_actions: (H, action_dim) tensor
@@ -62,7 +63,7 @@ class CEMPlanner:
             mean = torch.zeros(h, a_dim, device=self.device)
             std = torch.full((h, a_dim), self.action_high, device=self.device)
 
-        s0_batch = state_0.unsqueeze(0).expand(self.num_samples, -1)
+        s0_batch = state_0.unsqueeze(0).expand(self.num_samples, *state_0.shape)
         best_actions = mean.clone()
         best_cost = float("inf")
 
