@@ -63,6 +63,29 @@ def set_goal_marker(model, data=None, goal_xy=None, visible=True, alpha=0.8):
     model.geom_rgba[geom_id, 3] = alpha if visible else 0.0
 
 
+def draw_goal_in_viewer(viewer, model, goal_xy, alpha=0.8):
+    """Draw the goal disk as a viewer-only overlay (same size and color as the goal marker).
+
+    Overlay geoms live in `viewer.user_scn`, which offscreen cameras never render, so the goal
+    is visible on screen without leaking into a camera-based controller's input.
+    """
+    geom_id = model.geom("goal_marker_geom").id
+    radius, half_height = model.geom_size[geom_id, :2]
+    rgba = model.geom_rgba[geom_id].copy()
+    rgba[3] = alpha
+    with viewer.lock():
+        scene = viewer.user_scn
+        mujoco.mjv_initGeom(
+            scene.geoms[0],
+            mujoco.mjtGeom.mjGEOM_CYLINDER,
+            np.array([radius, half_height, 0.0]),
+            np.array([goal_xy[0], goal_xy[1], half_height]),
+            np.eye(3).flatten(),
+            rgba.astype(np.float32),
+        )
+        scene.ngeom = 1
+
+
 def get_goal_marker_xy(model, data, clamp_to_table=True):
     """Read the mocap goal_marker (x, y) position, keeping it flat inside the workspace."""
     mocap_id = model.body_mocapid[model.body("goal_marker").id]
