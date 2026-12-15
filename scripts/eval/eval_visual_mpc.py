@@ -185,7 +185,7 @@ def main():
     print(f"\nSuccess {100 * summary['success_rate']:.1f}% | final distance mean {100 * dists.mean():.2f} cm, "
           f"median {100 * np.median(dists):.2f} cm | mean steps {summary['mean_steps']:.1f} | "
           f"plan {summary['mean_plan_ms']:.0f} ms/step")
-    plot_results(results, plot, f"Visual MPC, DINO-WM ({args.suite}, {args.cost} cost): "
+    plot_results(results, plot, f"Visual MPC, DINO-WM ({args.suite}, {args.cost} cost)\n"
                                 f"{100 * summary['success_rate']:.0f}% success")
     print(f"Saved plot: {plot}")
     if args.json is not None:
