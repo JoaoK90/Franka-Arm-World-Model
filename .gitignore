@@ -24,6 +24,7 @@ env/
 wandb/
 runs/
 logs/
+/helper/
 
 # Shared trained weights: the frozen MLP baseline and the final DINO-WM.
 # Intermediate (_eNNN), ablation and older checkpoints stay local.
@@ -37,9 +38,6 @@ logs/
 /renders/visual_mpc_*.png
 !/renders/visual_mpc_ms5k_standard.png
 !/renders/visual_mpc_ms5k_hard.png
-
-# Personal helper scripts, run logs and intermediate checkpoints
-/helper/
 
 # IDEs and OS files
 .vscode/

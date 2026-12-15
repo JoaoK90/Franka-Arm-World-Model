@@ -53,6 +53,38 @@ def project_to_image(model, data, camera, points, crop=None, size=IMG_SIZE):
     return uv
 
 
+def image_to_table(model, data, camera, uv, z=0.0, crop=None, size=IMG_SIZE):
+    """Back-project pixels (N, 2) onto the horizontal plane at height z: inverse of `project_to_image`.
+
+    Pixel coordinates are in the 640x480 render, or in the resized crop when `crop` is given. Needs
+    `data` after mj_forward so the camera pose is up to date. Returns world (x, y) points (N, 2).
+    """
+    uv = np.atleast_2d(np.asarray(uv, dtype=float))
+    if crop is not None:
+        y0, y1, x0, x1 = crop
+        uv = uv / np.array([size / (x1 - x0), size / (y1 - y0)]) + np.array([x0, y0])
+    cam_id = model.camera(camera).id
+    rot = data.cam_xmat[cam_id].reshape(3, 3)
+    focal = 0.5 * CAM_HEIGHT / np.tan(np.deg2rad(model.cam_fovy[cam_id]) / 2.0)
+    rays_cam = np.stack([(uv[:, 0] - CAM_WIDTH / 2) / focal, -(uv[:, 1] - CAM_HEIGHT / 2) / focal,
+                         -np.ones(len(uv))], axis=-1)
+    rays = rays_cam @ rot.T  # camera frame -> world frame
+    origin = data.cam_xpos[cam_id]
+    t = (z - origin[2]) / rays[:, 2]
+    return (origin + t[:, None] * rays)[:, :2]
+
+
+def red_block_pixels(img, min_pixels=12):
+    """Centroid (u, v) of the red block's pixels in an RGB image, or None if fewer than min_pixels are visible."""
+    rgb = img.astype(np.int32)
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    mask = (r > 60) & (r > 2 * g) & (r > 2 * b)
+    if mask.sum() < min_pixels:
+        return None
+    vs, us = np.nonzero(mask)
+    return np.array([us.mean(), vs.mean()])
+
+
 class CameraRig:
     """Offscreen renderer returning each dataset camera as a cropped, resized uint8 RGB image."""
 
