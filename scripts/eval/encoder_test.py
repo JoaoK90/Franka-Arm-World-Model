@@ -1,15 +1,20 @@
-"""Evaluate frozen DINOv2 ViT-S/14 with a movable green goal disk on the table.
+"""Evaluate frozen DINOv2 ViT-S/14 on the vision camera (sim.config.VISION_CAMERA) with a green goal disk.
 
 Measures (across crop/full-frame and 16x16 vs 8x8 token pooling):
     1. Cost curve monotonicity & non-flattening over 0-15 cm block shifts (Set A)
-    2. ConvProbe localization RMSE (cm) for red block, green goal disk, and gripper (Set B)
+    2. ConvProbe localization error (cm) for red block, green goal disk, and gripper (Set B).
+       The block error is also reported on scenes where at least half of the block is visible
+       (the arm can hide it, and then no encoder can locate it) and as a median.
     3. Arm-distractor ratio: feature distance of 5 cm arm move vs 5 cm block move (Set C)
     4. Inference speed (ms/image)
+    5. Optional (--dataset): the same block probe on real pushing frames of the image dataset,
+       split by episode.
 
 Saves summary figure to renders/encoder_test.png.
 
 Usage:
     python scripts/eval/encoder_test.py
+    python scripts/eval/encoder_test.py --dataset data/img_dataset
 """
 import argparse
 import sys
@@ -36,10 +41,11 @@ from sim.config import (
     BLOCK_INIT_Y,
     CAM_HEIGHT,
     CAM_WIDTH,
-    OVERHEAD_CROP,
     PARK_XY,
     RENDERS_DIR,
     TIP_Z,
+    VISION_CAMERA,
+    VISION_CROP,
     X_RANGE,
     Y_RANGE,
 )
@@ -56,48 +62,61 @@ def spearman_corr(x, y):
 
 
 class ConvProbe(nn.Module):
-    """1x1-bottleneck spatial probe mapping (B, G*G, D) patch tokens to (B, 2) world (x, y)."""
+    """1x1-bottleneck spatial probe mapping (B, G*G, D) patch tokens to (B, 2) world (x, y).
 
-    def __init__(self, embed_dim, n_tokens, bottleneck=16):
+    Each token is projected to a few channels, then a small MLP reads the flattened map. A purely
+    linear head on the same map decodes the block about 1.4x worse on real pushing frames.
+    """
+
+    def __init__(self, embed_dim, n_tokens, bottleneck=32, hidden=256):
         super().__init__()
         self.proj = nn.Sequential(
             nn.LayerNorm(embed_dim),
             nn.Linear(embed_dim, bottleneck),
             nn.SiLU(),
         )
-        self.head = nn.Linear(n_tokens * bottleneck, 2)
+        self.head = nn.Sequential(nn.Linear(n_tokens * bottleneck, hidden), nn.SiLU(), nn.Linear(hidden, 2))
 
     def forward(self, tokens):
         h = self.proj(tokens).flatten(1)
         return self.head(h)
 
 
-def fit_conv_probe(feats_train, y_train, feats_test, y_test, device=None, steps=400):
-    """Train ConvProbe on (N, G*G, D) patch tokens and return test RMSE (cm) + predictions."""
+def fit_conv_probe(feats_train, y_train, feats_test, y_test, device=None, steps=4000, batch_size=256):
+    """Train ConvProbe on (N, G*G, D) patch tokens and return test RMSE (cm) + predictions.
+
+    Features stay on the CPU (numpy or torch, fp16 is fine) and move to the device one mini-batch
+    at a time, so the probe can train on every frame of the image dataset.
+    """
     device = get_device(device)
     n_tokens, embed_dim = feats_train.shape[1], feats_train.shape[2]
 
     y_mean = y_train.mean(axis=0, keepdims=True)
     y_std = y_train.std(axis=0, keepdims=True).clip(min=1e-4)
 
-    xtr = torch.from_numpy(feats_train).to(device)
-    ytr_n = torch.from_numpy((y_train - y_mean) / y_std).to(device)
-    xte = torch.from_numpy(feats_test).to(device)
+    xtr = torch.as_tensor(feats_train)
+    ytr_n = torch.from_numpy((y_train - y_mean) / y_std).float()
+    xte = torch.as_tensor(feats_test)
 
+    torch.manual_seed(0)
     probe = ConvProbe(embed_dim, n_tokens).to(device)
     opt = torch.optim.AdamW(probe.parameters(), lr=3e-3, weight_decay=1e-2)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps)
 
+    gen = torch.Generator().manual_seed(0)
     for _ in range(steps):
+        idx = torch.randint(len(xtr), (batch_size,), generator=gen)
+        loss = F.mse_loss(probe(xtr[idx].to(device).float()), ytr_n[idx].to(device))
         opt.zero_grad()
-        loss = F.mse_loss(probe(xtr), ytr_n)
         loss.backward()
+        torch.nn.utils.clip_grad_norm_(probe.parameters(), 1.0)
         opt.step()
         sched.step()
 
     probe.eval()
     with torch.no_grad():
-        pred_te = probe(xte).cpu().numpy() * y_std + y_mean
+        chunks = [probe(xte[i : i + 1024].to(device).float()).cpu() for i in range(0, len(xte), 1024)]
+        pred_te = torch.cat(chunks).numpy() * y_std + y_mean
 
     err_cm = 100.0 * np.linalg.norm(pred_te - y_test, axis=1)
     return float(np.sqrt(np.mean(err_cm ** 2))), pred_te
@@ -113,8 +132,23 @@ def render_pose(model, data, renderer, q_arm, bx, by, byaw=0.0, goal_xy=None):
     set_goal_marker(model, data, goal_xy, visible=goal_xy is not None, alpha=0.85)
 
     mujoco.mj_forward(model, data)
-    renderer.update_scene(data, camera="overhead")
+    renderer.update_scene(data, camera=VISION_CAMERA)
     return renderer.render().copy()
+
+
+def block_visible_fraction(model, data, seg_renderer, crop=VISION_CROP):
+    """Fraction of the red block's pixels (inside the crop) that the arm does not hide, from segmentation renders."""
+    block_geom = model.body_geomadr[model.body("red_block").id]
+    geom_type = int(mujoco.mjtObj.mjOBJ_GEOM)
+    y0, y1, x0, x1 = crop
+    counts = []
+    for show_arm in (False, True):
+        opt = mujoco.MjvOption()
+        opt.geomgroup[2] = int(show_arm)  # geom group 2 = Panda visual meshes
+        seg_renderer.update_scene(data, camera=VISION_CAMERA, scene_option=opt)
+        seg = seg_renderer.render()[y0:y1, x0:x1]
+        counts.append(int(np.sum((seg[..., 0] == block_geom) & (seg[..., 1] == geom_type))))
+    return counts[1] / counts[0] if counts[0] else 0.0
 
 
 def build_test_sets(model, n_probe=500, seed=0):
@@ -132,10 +166,12 @@ def build_test_sets(model, n_probe=500, seed=0):
     fixed_goal = (0.44, 0.14)
 
     set_a_imgs, set_a_meta = [], []
-    set_b_imgs, set_b_block, set_b_goal, set_b_ee = [], [], [], []
+    set_b_imgs, set_b_block, set_b_goal, set_b_ee, set_b_vis = [], [], [], [], []
     set_c_imgs = []
 
     t0 = time.perf_counter()
+    seg_renderer = mujoco.Renderer(model, height=CAM_HEIGHT, width=CAM_WIDTH)
+    seg_renderer.enable_segmentation_rendering()
     with mujoco.Renderer(model, height=CAM_HEIGHT, width=CAM_WIDTH) as renderer:
         # Set A: block shift curves
         for ai, (ax, ay) in enumerate(anchors):
@@ -168,6 +204,7 @@ def build_test_sets(model, n_probe=500, seed=0):
             set_b_block.append([bx, by])
             set_b_goal.append([gx, gy])
             set_b_ee.append([ex, ey])
+            set_b_vis.append(block_visible_fraction(model, data, seg_renderer))
 
         # Set C: arm distractor (block and green disk fixed; arm shifts 5 cm)
         q_c0 = solve_ik(model, data, np.array([0.45, 0.0, TIP_Z]), q_ready)
@@ -176,6 +213,7 @@ def build_test_sets(model, n_probe=500, seed=0):
             q_c = solve_ik(model, data, np.array([0.45 + 0.05 * dx, 0.05 * dy, TIP_Z]), q_c0)
             set_c_imgs.append(render_pose(model, data, renderer, q_c, 0.58, 0.05, 0.0, goal_xy=fixed_goal))
 
+    seg_renderer.close()
     print(
         f"Rendered test sets with green goal disk in {time.perf_counter() - t0:.1f}s "
         f"(Set A={len(set_a_imgs)}, Set B={len(set_b_imgs)}, Set C={len(set_c_imgs)})"
@@ -187,11 +225,12 @@ def build_test_sets(model, n_probe=500, seed=0):
         np.asarray(set_b_block, dtype=np.float32),
         np.asarray(set_b_goal, dtype=np.float32),
         np.asarray(set_b_ee, dtype=np.float32),
+        np.asarray(set_b_vis, dtype=np.float32),
         np.asarray(set_c_imgs, dtype=np.uint8),
     )
 
 
-def evaluate_config(encoder, crop, set_a, set_a_meta, set_b, set_b_block, set_b_goal, set_b_ee, set_c):
+def evaluate_config(encoder, crop, set_a, set_a_meta, set_b, set_b_block, set_b_goal, set_b_ee, set_b_vis, set_c):
     t0 = time.perf_counter()
     fa = encoder.encode_images(set_a, crop=crop, batch_size=64).numpy()
     ms_per_img = 1000.0 * (time.perf_counter() - t0) / len(set_a)
@@ -240,6 +279,8 @@ def evaluate_config(encoder, crop, set_a, set_a_meta, set_b, set_b_block, set_b_
     ee_rmse, _ = fit_conv_probe(
         fb[:n_train], set_b_ee[:n_train], fb[n_train:], set_b_ee[n_train:], device=dev
     )
+    block_err = 100.0 * np.linalg.norm(block_pred - set_b_block[n_train:], axis=1)
+    visible = set_b_vis[n_train:] >= 0.5
 
     return {
         "n_tokens": fa.shape[1],
@@ -248,6 +289,9 @@ def evaluate_config(encoder, crop, set_a, set_a_meta, set_b, set_b_block, set_b_
         "ratio_10_5": float(np.mean(ratios_10_5)),
         "arm_ratio": arm_ratio,
         "block_rmse": block_rmse,
+        "block_rmse_visible": float(np.sqrt(np.mean(block_err[visible] ** 2))) if visible.any() else float("nan"),
+        "block_median": float(np.median(block_err)),
+        "visible_frac": float(np.mean(visible)),
         "goal_rmse": goal_rmse,
         "ee_rmse": ee_rmse,
         "mean_curve": mean_curve,
@@ -262,7 +306,7 @@ def plot_results(results, sample_img, out_path):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig, axes = plt.subplots(2, 2, figsize=(12, 9))
 
-    y0, y1, x0, x1 = OVERHEAD_CROP
+    y0, y1, x0, x1 = VISION_CROP
     axes[0, 0].imshow(sample_img[y0:y1, x0:x1])
     axes[0, 0].set_title(f"Cropped Input with Green Goal Disk ({y1 - y0}x{x1 - x0} -> 224x224)")
     axes[0, 0].axis("off")
@@ -280,17 +324,19 @@ def plot_results(results, sample_img, out_path):
 
     labels = list(results.keys())
     x = np.arange(len(labels))
-    w = 0.26
-    axes[1, 0].bar(x - w, [results[k]["block_rmse"] for k in labels], w, label="Red Block", color="#d62728")
-    axes[1, 0].bar(x, [results[k]["goal_rmse"] for k in labels], w, label="Green Disk", color="#2ca02c")
-    axes[1, 0].bar(x + w, [results[k]["ee_rmse"] for k in labels], w, label="Gripper", color="#1f77b4")
+    w = 0.2
+    axes[1, 0].bar(x - 1.5 * w, [results[k]["block_rmse"] for k in labels], w, label="Red Block", color="#d62728")
+    axes[1, 0].bar(x - 0.5 * w, [results[k]["block_rmse_visible"] for k in labels], w,
+                   label="Red Block (>= half visible)", color="#f4a6a6")
+    axes[1, 0].bar(x + 0.5 * w, [results[k]["goal_rmse"] for k in labels], w, label="Green Disk", color="#2ca02c")
+    axes[1, 0].bar(x + 1.5 * w, [results[k]["ee_rmse"] for k in labels], w, label="Gripper", color="#1f77b4")
     axes[1, 0].axhline(1.0, color="black", linestyle="--", label="Target <= 1.0 cm")
     axes[1, 0].set_xticks(x)
     axes[1, 0].set_xticklabels(labels, rotation=12)
     axes[1, 0].set_title("ConvProbe RMSE (cm)")
     axes[1, 0].set_ylabel("RMSE (cm)")
     axes[1, 0].grid(axis="y", alpha=0.3)
-    axes[1, 0].legend()
+    axes[1, 0].legend(fontsize=8)
 
     best_name = min(results.keys(), key=lambda k: results[k]["block_rmse"])
     best = results[best_name]
@@ -313,25 +359,77 @@ def plot_results(results, sample_img, out_path):
     plt.close(fig)
 
 
+def pool_tokens(tokens, grid):
+    """Average-pool (N, G*G, D) patch tokens to (N, grid*grid, D), keeping the dtype."""
+    n, t, d = tokens.shape
+    g = int(round(t ** 0.5))
+    feat_map = tokens.float().transpose(1, 2).reshape(n, d, g, g)
+    return F.adaptive_avg_pool2d(feat_map, (grid, grid)).flatten(2).transpose(1, 2).to(tokens.dtype)
+
+
+def probe_dataset_frames(encoder, dataset_dir, n_frames=None, seed=0):
+    """Block probe on real pushing frames (stored already cropped), split 75/25 by episode.
+
+    Uses every frame unless `n_frames` is given. Each episode is encoded once at 16x16 and kept in
+    fp16 (~4.5 GB for 1,000 episodes); the 8x8 tokens are pooled from it.
+    """
+    files = sorted(Path(dataset_dir).glob("ep_*.npz"))
+    if not files:
+        raise FileNotFoundError(f"No ep_*.npz files found in {dataset_dir}")
+    rng = np.random.default_rng(seed)
+    files = [files[i] for i in rng.permutation(len(files))]
+    n_train_eps = int(0.75 * len(files))
+    per_ep = None if n_frames is None else max(1, int(np.ceil(n_frames / len(files))))
+
+    pool_grid = encoder.pool_grid
+    encoder.pool_grid = None
+    splits = {"train": ([], []), "test": ([], [])}
+    for k, path in enumerate(files):
+        with np.load(path) as ep:
+            images, block_pos = ep[f"images_{VISION_CAMERA}"], ep["block_pos"]
+        if per_ep is not None:
+            idx = rng.choice(len(images), size=min(per_ep, len(images)), replace=False)
+            images, block_pos = images[idx], block_pos[idx]
+        split = splits["train" if k < n_train_eps else "test"]
+        split[0].append(encoder.encode_images(images, crop=None).half())
+        split[1].append(block_pos)
+    encoder.pool_grid = pool_grid
+    f16_tr, y_tr = torch.cat(splits["train"][0]), np.concatenate(splits["train"][1])
+    f16_te, y_te = torch.cat(splits["test"][0]), np.concatenate(splits["test"][1])
+
+    out = {}
+    for grid in (16, 8):
+        f_tr = f16_tr if grid == 16 else pool_tokens(f16_tr, grid)
+        f_te = f16_te if grid == 16 else pool_tokens(f16_te, grid)
+        rmse, pred = fit_conv_probe(f_tr, y_tr, f_te, y_te, device=encoder.device)
+        err = 100.0 * np.linalg.norm(pred - y_te, axis=1)
+        axis_rmse = 100.0 * np.sqrt(np.mean((pred - y_te) ** 2, axis=0))
+        out[f"{grid}x{grid}"] = (rmse, float(np.median(err)), axis_rmse, len(y_tr), len(y_te))
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description="Evaluate DINOv2 encoder + ConvProbe with green goal disk.")
     parser.add_argument("--model", type=str, default="dinov2_vits14")
     parser.add_argument("--n-probe", type=int, default=2000)
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "encoder_test.png")
     parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
+    parser.add_argument("--dataset", type=Path, default=None, help="image dataset dir: also probe real pushing frames")
+    parser.add_argument("--dataset-frames", type=int, default=None, help="frames sampled from --dataset (default: all)")
     args = parser.parse_args()
 
     device = get_device(args.device)
-    print(f"Running Encoder Test ({args.model}) with Green Goal Disk on {device}")
+    print(f"Running Encoder Test ({args.model}) on camera '{VISION_CAMERA}' with Green Goal Disk on {device}")
 
     model = load_model()
-    set_a, set_a_meta, set_b, set_b_block, set_b_goal, set_b_ee, set_c = build_test_sets(
+    set_a, set_a_meta, set_b, set_b_block, set_b_goal, set_b_ee, set_b_vis, set_c = build_test_sets(
         model, n_probe=args.n_probe
     )
+    print(f"Set B: block at least half visible in {100.0 * np.mean(set_b_vis >= 0.5):.0f}% of scenes")
 
     configs = [
-        ("crop + 16x16", OVERHEAD_CROP, None),
-        ("crop + 8x8", OVERHEAD_CROP, 8),
+        ("crop + 16x16", VISION_CROP, None),
+        ("crop + 8x8", VISION_CROP, 8),
         ("full + 16x16", None, None),
         ("full + 8x8", None, 8),
     ]
@@ -340,26 +438,39 @@ def main():
 
     print(
         f"\n{'Config':<14s} | {'Tok':>4s} | {'Spear':>6s} | {'d10/d5':>6s} | "
-        f"{'BlkRMSE':>7s} | {'GoalRMS':>7s} | {'EERMSE':>7s} | {'Arm/Blk':>7s} | {'ms/img':>6s}"
+        f"{'BlkRMSE':>7s} | {'BlkVis':>7s} | {'BlkMed':>7s} | {'GoalRMS':>7s} | {'EERMSE':>7s} | "
+        f"{'Arm/Blk':>7s} | {'ms/img':>6s}"
     )
-    print("-" * 88)
+    print("-" * 118)
 
     results = {}
     for label, crop, pool_grid in configs:
         encoder.pool_grid = pool_grid
         res = evaluate_config(
-            encoder, crop, set_a, set_a_meta, set_b, set_b_block, set_b_goal, set_b_ee, set_c
+            encoder, crop, set_a, set_a_meta, set_b, set_b_block, set_b_goal, set_b_ee, set_b_vis, set_c
         )
         results[label] = res
         print(
             f"{label:<14s} | {res['n_tokens']:4d} | {res['spearman']:6.3f} | "
             f"{res['ratio_10_5']:6.2f} | {res['block_rmse']:5.2f}cm | "
+            f"{res['block_rmse_visible']:5.2f}cm | {res['block_median']:5.2f}cm | "
             f"{res['goal_rmse']:5.2f}cm | {res['ee_rmse']:5.2f}cm | "
             f"{res['arm_ratio']:6.2f}x | {res['ms_per_img']:6.1f}"
         )
+    print("BlkVis = block RMSE on scenes where at least half of the block is visible; BlkMed = median block error")
 
     plot_results(results, set_b[0], args.plot)
     print(f"\nSaved encoder test plot: {args.plot}")
+
+    if args.dataset is not None:
+        print(f"\nBlock probe on real pushing frames from {args.dataset} (crop, split by episode):")
+        for grid, (rmse, med, axis_rmse, n_tr, n_te) in probe_dataset_frames(
+            encoder, args.dataset, args.dataset_frames
+        ).items():
+            print(
+                f"  {grid:>5s} | RMSE {rmse:5.2f} cm | median {med:5.2f} cm | "
+                f"x {axis_rmse[0]:5.2f} cm | y {axis_rmse[1]:5.2f} cm | {n_tr} train / {n_te} test frames"
+            )
 
 
 if __name__ == "__main__":

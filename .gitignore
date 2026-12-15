@@ -26,9 +26,7 @@ runs/
 logs/
 
 # Generated renders and videos
-/renders/
-*.mp4
-*.gif
+/renders/overhead/
 
 # IDEs and OS files
 .vscode/

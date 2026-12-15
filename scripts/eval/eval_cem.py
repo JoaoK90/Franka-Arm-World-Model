@@ -1,14 +1,22 @@
 """Benchmark CEM + MLP World Model on random start/goal pairs in MuJoCo.
 
-Compares 4 controllers on the same random tasks (6-24 cm shifts, max 60 steps):
+Compares 4 controllers on the same random tasks (max 60 steps):
     1. Random actions (lower bound)
     2. CEM Open-Loop (replan every H steps without feedback)
     3. CEM + MPC Closed-Loop (replan every step)
     4. CEM + MPC Closed-Loop with mid-run perturbation (teleport block at step 15)
 
+Task suites:
+    standard  6-24 cm shifts in any direction
+    hard      18-30 cm shifts back toward the robot: the gripper starts on the near side of
+              the block, so it has to travel around it first, and the push is longer than one
+              10-step planning horizon
+
 Usage:
     python scripts/eval/eval_cem.py
     python scripts/eval/eval_cem.py --trials 20
+    python scripts/eval/eval_cem.py --suite hard --trials 50 --tol 0.01
+    python scripts/eval/eval_cem.py --suite hard --trials 50 --ee-shaping 0
 """
 import argparse
 import sys
@@ -43,19 +51,28 @@ from sim.config import (
 from sim.robot import block_yaw, get_state_6d, load_model, move_joints_smooth, set_block_pose, solve_ik
 
 
-def sample_tasks(n_trials, seed=100):
+def sample_tasks(n_trials, seed=100, suite="standard"):
     rng = np.random.default_rng(seed=seed)
     tasks = []
     for _ in range(n_trials):
-        bx = rng.uniform(*BLOCK_INIT_X)
-        by = rng.uniform(*BLOCK_INIT_Y)
-        byaw = rng.uniform(0.0, 2.0 * np.pi)
-        for _ in range(100):
-            gx = rng.uniform(*BLOCK_INIT_X)
-            gy = rng.uniform(*BLOCK_INIT_Y)
-            d = np.hypot(gx - bx, gy - by)
-            if 0.06 <= d <= 0.24:
-                break
+        if suite == "hard":
+            while True:
+                bx, gx = rng.uniform(*BLOCK_INIT_X, size=2)
+                by, gy = rng.uniform(*BLOCK_INIT_Y, size=2)
+                d = np.hypot(gx - bx, gy - by)
+                if 0.18 <= d <= 0.30 and gx - bx <= -0.06:
+                    break
+            byaw = rng.uniform(0.0, 2.0 * np.pi)
+        else:
+            bx = rng.uniform(*BLOCK_INIT_X)
+            by = rng.uniform(*BLOCK_INIT_Y)
+            byaw = rng.uniform(0.0, 2.0 * np.pi)
+            for _ in range(100):
+                gx = rng.uniform(*BLOCK_INIT_X)
+                gy = rng.uniform(*BLOCK_INIT_Y)
+                d = np.hypot(gx - bx, gy - by)
+                if 0.06 <= d <= 0.24:
+                    break
         # Pre-sample a deterministic perturbation target for fair comparison
         px = rng.uniform(*BLOCK_INIT_X)
         py = rng.uniform(*BLOCK_INIT_Y)
@@ -63,7 +80,7 @@ def sample_tasks(n_trials, seed=100):
     return tasks
 
 
-def run_trial(model, wm, planner, task, mode="mpc", max_steps=60, perturb_step=None, seed=0):
+def run_trial(model, wm, planner, task, mode="mpc", max_steps=60, perturb_step=None, seed=0, tol=0.020, ee_shaping=0.15):
     (bx, by, byaw), goal_xy, perturb_xy = task
     rng = np.random.default_rng(seed=seed)
     data = mujoco.MjData(model)
@@ -82,7 +99,7 @@ def run_trial(model, wm, planner, task, mode="mpc", max_steps=60, perturb_step=N
     move_joints_smooth(model, data, q, 0.6, 0.7)
 
     planner.reset()
-    cost_fn = make_position_push_cost(goal_xy)
+    cost_fn = make_position_push_cost(goal_xy, ee_shaping=ee_shaping)
     device = planner.device
 
     block_traj = [data.body("red_block").xpos[:2].copy()]
@@ -98,7 +115,7 @@ def run_trial(model, wm, planner, task, mode="mpc", max_steps=60, perturb_step=N
         state_np = get_state_6d(model, data)
         block_xy = state_np[2:4]
         dist = float(np.linalg.norm(block_xy - goal_xy))
-        if dist <= 0.020:
+        if dist <= tol:
             return True, dist, step, plan_times, np.asarray(block_traj)
 
         if prev_pred_block is not None and np.linalg.norm(block_xy - prev_pred_block) > 0.025:
@@ -129,10 +146,10 @@ def run_trial(model, wm, planner, task, mode="mpc", max_steps=60, perturb_step=N
         block_traj.append(data.body("red_block").xpos[:2].copy())
 
     final_dist = float(np.linalg.norm(data.body("red_block").xpos[:2] - goal_xy))
-    return final_dist <= 0.020, final_dist, max_steps, plan_times, np.asarray(block_traj)
+    return final_dist <= tol, final_dist, max_steps, plan_times, np.asarray(block_traj)
 
 
-def plot_summary(results, sample_trajs, out_path):
+def plot_summary(results, sample_trajs, out_path, tol=0.020, suite="standard"):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
 
@@ -141,8 +158,8 @@ def plot_summary(results, sample_trajs, out_path):
     colors = ["#7f7f7f", "#ff7f0e", "#2ca02c", "#1f77b4"]
     bars = axes[0].bar(names, rates, color=colors)
     axes[0].set_ylim(0, 108)
-    axes[0].set_ylabel("Success rate (<= 2 cm) [%]")
-    axes[0].set_title("CEM + MLP World Model Benchmark")
+    axes[0].set_ylabel(f"Success rate (<= {100 * tol:g} cm) [%]")
+    axes[0].set_title(f"CEM + MLP World Model Benchmark ({suite})")
     axes[0].grid(axis="y", alpha=0.3)
     axes[0].tick_params(axis="x", rotation=12)
     for bar, r in zip(bars, rates):
@@ -173,7 +190,13 @@ def main():
     parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "mlp_wm.pt")
     parser.add_argument("--trials", type=int, default=30, help="number of random start/goal tasks")
     parser.add_argument("--max-steps", type=int, default=60)
-    parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "cem_eval.png")
+    parser.add_argument("--suite", choices=["standard", "hard"], default="standard")
+    parser.add_argument("--tol", type=float, default=0.020, help="success distance to the goal (m)")
+    parser.add_argument(
+        "--ee-shaping", type=float, default=0.15,
+        help="weight of the cost term that pulls the gripper behind the block; 0 = block-only cost",
+    )
+    parser.add_argument("--plot", type=Path, default=None, help="default: renders/cem_eval[_hard].png")
     parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
 
@@ -181,7 +204,9 @@ def main():
     wm, _ = MLPWorldModel.load_checkpoint(args.ckpt, device=device)
     model = load_model()
     planner = CEMPlanner(horizon=10, num_samples=512, num_elites=32, num_iters=5, device=device)
-    tasks = sample_tasks(args.trials, seed=100)
+    tasks = sample_tasks(args.trials, seed=100, suite=args.suite)
+    if args.plot is None:
+        args.plot = RENDERS_DIR / ("cem_eval.png" if args.suite == "standard" else f"cem_eval_{args.suite}.png")
 
     configs = [
         ("Random", "random", None),
@@ -190,7 +215,10 @@ def main():
         ("MPC + Perturb", "mpc", 15),
     ]
 
-    print(f"=== CEM Benchmark ({args.trials} random tasks, max {args.max_steps} steps, device={device}) ===\n")
+    print(
+        f"=== CEM Benchmark ({args.suite}: {args.trials} tasks, success <= {100 * args.tol:g} cm, "
+        f"max {args.max_steps} steps, device={device}) ===\n"
+    )
     print(f"{'Controller':<16s} | {'Success':>8s} | {'Final dist':>11s} | {'Mean steps':>10s} | {'Plan time':>10s}")
     print("-" * 68)
 
@@ -201,7 +229,8 @@ def main():
         successes, dists, steps_list, all_times = [], [], [], []
         for i, task in enumerate(tasks):
             ok, dist, steps, p_times, traj = run_trial(
-                model, wm, planner, task, mode=mode, max_steps=args.max_steps, perturb_step=p_step, seed=i
+                model, wm, planner, task, mode=mode, max_steps=args.max_steps, perturb_step=p_step, seed=i,
+                tol=args.tol, ee_shaping=args.ee_shaping,
             )
             successes.append(ok)
             dists.append(dist)
@@ -223,7 +252,7 @@ def main():
             f"{res['mean_plan_ms']:7.1f} ms"
         )
 
-    plot_summary(results, mpc_samples, args.plot)
+    plot_summary(results, mpc_samples, args.plot, tol=args.tol, suite=args.suite)
     print(f"\nSaved benchmark plot: {args.plot}")
 
 

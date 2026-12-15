@@ -86,7 +86,7 @@ python scripts/demos/generate_renders.py
 python scripts/data/collect_positions.py --episodes 1000
 python scripts/data/check_dataset.py
 
-# 3b. Collect and validate the two-view image dataset (pilot first; the full run takes ~20 min)
+# 3b. Collect and validate the image dataset from the front camera (pilot first; the full run takes ~3 min)
 python scripts/data/collect_images.py --episodes 50 --out data/img_pilot
 python scripts/data/check_images.py --dir data/img_pilot --gifs 5
 python scripts/data/collect_images.py --episodes 1000
@@ -99,9 +99,10 @@ python scripts/eval/eval_mlp.py
 # 5. Run interactive closed-loop MPC and benchmark CEM
 python scripts/demos/run_mpc.py
 python scripts/eval/eval_cem.py
+python scripts/eval/eval_cem.py --suite hard --trials 50 --ee-shaping 0   # block-only cost, like the visual cost
 
 # 6. Evaluate the DINOv2 encoder pipeline
-python scripts/eval/encoder_test.py
+python scripts/eval/encoder_test.py --dataset data/img_dataset
 ```
 
 ## Shared Conventions (`sim/config.py`)
@@ -110,6 +111,6 @@ python scripts/eval/encoder_test.py
 - **Workspace:** `x ∈ [0.35, 0.75] m`, `y ∈ [-0.22, 0.22] m`.
 - **Gripper:** closed, pointing down at height `z = 0.025 m`.
 - **Action:** 2D Cartesian delta `(dx, dy)` clipped to `±0.025 m`, executed over `0.3 s`.
-- **Cameras:** `overhead` (lab-like top view, crop `(130:410, 180:460)`) and `front` (side view, crop `(189:419, 258:488)`), both rendered at `640×480` (`DATASET_CAMERAS`).
-- **Image dataset:** `data/img_dataset/ep_XXXX.npz` holds the position fields plus `images_overhead` and `images_front` (`(T+1, 224, 224, 3)` uint8, frame `t` shows state `t`). It uses the same seeds as the position dataset, so the trajectories are identical. Frames are already cropped: encode them with `DinoEncoder.encode_images(images, crop=None)`. While pushing, the arm hides most of the block in the overhead view (median 10% visible) but rarely in the front view (median 97%); the two views often cover each other's occlusions.
-- **Vision pipeline:** `dinov2_vits14` on workspace crop `(130:410, 180:460)` resized to `224×224`, pooled to an `8×8` token grid (`64 × 384`); green goal marker radius `0.038 m`.
+- **Cameras:** `front` (side view, crop `(189:419, 258:488)`) is the vision camera (`VISION_CAMERA`) used by the image dataset, the encoder and visual MPC. `overhead` (lab-like top view, crop `(130:410, 180:460)`) is kept for visualization only: while pushing, the arm hides most of the block from it. Both render at `640×480`.
+- **Image dataset:** `data/img_dataset/ep_XXXX.npz` holds the position fields plus `images_front` (`(T+1, 224, 224, 3)` uint8, frame `t` shows state `t`). It uses the same seeds as the position dataset, so the trajectories are identical. Frames are already cropped: encode them with `DinoEncoder.encode_images(images, crop=None)`. While pushing, the block stays visible from the front camera (median 96% of its pixels), but the side view compresses depth (`y`) about 2×.
+- **Vision pipeline:** `dinov2_vits14` on the front-camera crop `(189:419, 258:488)` resized to `224×224`; pooled to an `8×8` token grid (`64 × 384`), which locates the block on real pushing frames to 1.02 cm RMSE (0.71 cm median), close to the full `16×16` grid (0.88 cm, 0.56 cm median) with a quarter of the tokens; green goal marker radius `0.038 m`.

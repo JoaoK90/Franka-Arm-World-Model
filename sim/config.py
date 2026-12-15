@@ -37,7 +37,12 @@ FRONT_CROP = (189, 419, 258, 488)     # (y0, y1, x0, x1) square workspace crop o
 IMG_SIZE = 224
 PARK_XY = (0.36, -0.20)               # fixed arm parking position for goal images
 
+# Vision camera: the one view used by the image dataset, the encoder and visual MPC.
+# "front" (side view) sees the block in almost every pushing frame but compresses depth (y) about 2x;
+# "overhead" matches the lab mount, but the arm hides the block in most pushing frames,
+# so it is kept only for visualization renders.
+VISION_CAMERA = "front"
+VISION_CROP = FRONT_CROP
+
 # Image dataset views: camera name -> crop of the 640x480 render (resized to IMG_SIZE).
-# "overhead" matches the lab mount, but the arm hides the block in most pushing frames;
-# "front" sees the block in almost every frame, but compresses depth (y) about 2x.
-DATASET_CAMERAS = {"overhead": OVERHEAD_CROP, "front": FRONT_CROP}
+DATASET_CAMERAS = {VISION_CAMERA: VISION_CROP}

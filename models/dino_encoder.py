@@ -4,13 +4,13 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from models.device import get_device
-from sim.config import IMG_SIZE, OVERHEAD_CROP
+from sim.config import IMG_SIZE, VISION_CROP
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 
 
-def crop_and_resize_batch(images_uint8, crop=OVERHEAD_CROP, img_size=IMG_SIZE, device="cpu"):
+def crop_and_resize_batch(images_uint8, crop=VISION_CROP, img_size=IMG_SIZE, device="cpu"):
     """Convert (B, H, W, 3) uint8 RGB array/tensor -> normalized (B, 3, img_size, img_size) float32."""
     x = torch.as_tensor(images_uint8, dtype=torch.float32, device=device)
     if x.ndim == 3:
@@ -62,7 +62,7 @@ class DinoEncoder(nn.Module):
         return tokens
 
     @torch.no_grad()
-    def encode_images(self, images_uint8, crop=OVERHEAD_CROP, batch_size=64, use_fp16=True):
+    def encode_images(self, images_uint8, crop=VISION_CROP, batch_size=64, use_fp16=True):
         """Encode a list/array of (N, H, W, 3) uint8 RGB images in batches -> (N, N_tokens, D)."""
         n = len(images_uint8)
         chunks = []
