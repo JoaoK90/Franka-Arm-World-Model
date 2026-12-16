@@ -21,6 +21,7 @@ if str(ROOT) not in sys.path:
 import mujoco
 import mujoco.viewer
 import numpy as np
+import torch
 
 from models.device import get_device
 from models.dino_encoder import DinoEncoder
@@ -65,6 +66,8 @@ def main():
     parser.add_argument("--horizon", type=int, default=10)
     parser.add_argument("--iters", type=int, default=4)
     parser.add_argument("--headless", action="store_true")
+    parser.add_argument("--once", action="store_true",
+                        help="stop after solving once instead of staying open to react to block drags")
     parser.add_argument("--gif", type=Path, default=RENDERS_DIR / "visual_mpc_demo.gif")
     parser.add_argument("--device", type=str, default=None, help="cuda, mps, or cpu (default: auto)")
     args = parser.parse_args()
@@ -112,22 +115,88 @@ def main():
             print(f"  step {step:2d}: block {100 * dist:5.1f} cm from goal | plan {plan_ms:4.0f} ms "
                   f"| perturbations detected: {agent.n_perturbations}")
 
+    frames = []
+    gif_saved = False
+    wake_dist = max(0.035, 1.4 * POSITION_SURPRISE_M)
     try:
-        result = run_trial(env, agent, observer, task, cost_fn, max_steps=args.max_steps,
-                           perturb_step=args.perturb_step, seed=args.task, log=log,
-                           record=lambda e: side_by_side(rig.capture(e.data)[VISION_CAMERA], goal_image))
-        print(f"\n{'SUCCESS' if result.success else 'FAILED'}: final distance {100 * result.final_dist:.2f} cm "
-              f"after {result.steps} steps ({result.n_perturbations} perturbation resets)")
-        save_gif(args.gif, result.frames, fps=6)
-        print(f"Saved GIF (front camera | goal image): {args.gif}")
+        if args.headless or args.once:
+            result = run_trial(env, agent, observer, task, cost_fn, max_steps=args.max_steps,
+                               perturb_step=args.perturb_step, seed=args.task, log=log,
+                               record=lambda e: side_by_side(rig.capture(e.data)[VISION_CAMERA], goal_image))
+            print(f"\n{'SUCCESS' if result.success else 'FAILED'}: final distance {100 * result.final_dist:.2f} cm "
+                  f"after {result.steps} steps ({result.n_perturbations} perturbation resets)")
+            save_gif(args.gif, result.frames, fps=6)
+            gif_saved = True
+            print(f"Saved GIF (front camera | goal image): {args.gif}")
 
-        if viewer is not None and viewer.is_running():
-            print("Done. Close the window to exit.")
+            if viewer is not None and viewer.is_running():
+                print("Done. Close the window to exit.")
+                while viewer.is_running():
+                    mujoco.mj_step(model, env.data)
+                    viewer.sync()
+                    time.sleep(model.opt.timestep)
+        else:
+            torch.manual_seed(args.task)
+            observer.reset()
+            agent.reset(cost_fn, seed=args.task)
+            max_gif_frames = 200
+            frames.append(side_by_side(rig.capture(env.data)[VISION_CAMERA], goal_image))
+            reached = False
+            step = 0
+
             while viewer.is_running():
-                mujoco.mj_step(model, env.data)
-                viewer.sync()
-                time.sleep(model.opt.timestep)
+                if reached:
+                    for _ in range(25):
+                        mujoco.mj_step(model, env.data)
+                        viewer.sync()
+                        time.sleep(model.opt.timestep)
+                        if not viewer.is_running():
+                            break
+                    if not viewer.is_running():
+                        break
+                    idle_img = rig.capture(env.data)[VISION_CAMERA]
+                    if goal_read is not None:
+                        with torch.no_grad():
+                            z_idle = observer.encode(idle_img)[None]
+                            probe_xy = probe.predict(predictor.denormalize(z_idle))[0, -2:].cpu().numpy()
+                        probe_dist = float(np.linalg.norm(probe_xy - goal_read))
+                    else:
+                        probe_dist = float(np.linalg.norm(env.block_xy() - task.goal_xy))
+                    if probe_dist > wake_dist:
+                        print(f"\n  [!] Block moved away from goal ({100 * probe_dist:.1f} cm) -> replanning!")
+                        reached = False
+                        observer.reset()
+                        agent.reset(cost_fn, seed=args.task)
+                    continue
+
+                if args.perturb_step is not None and step == args.perturb_step:
+                    env.move_block(task.perturb_xy)
+                    print(f"\n>>> [SCRIPTED PERTURBATION at step {step}] <<<\n")
+
+                state = observer(env)
+                dist = float(np.linalg.norm(env.block_xy().astype(np.float32) - task.goal_xy))
+                log(step, dist, agent)
+                if dist <= 0.020:
+                    reached = True
+                    agent.reset(cost_fn)
+                    print(f"\nStep {step:2d}: GOAL REACHED! (dist={100 * dist:.2f} cm). "
+                          "Drag the red block with the mouse to test recovery, or close the window to exit.")
+                    if not gif_saved:
+                        save_gif(args.gif, frames, fps=6)
+                        gif_saved = True
+                        print(f"Saved GIF (front camera | goal image): {args.gif}")
+                    continue
+
+                alive = env.step(agent.act(state))
+                step += 1
+                if not alive:
+                    break
+                if len(frames) < max_gif_frames:
+                    frames.append(side_by_side(rig.capture(env.data)[VISION_CAMERA], goal_image))
     finally:
+        if not gif_saved and frames:
+            save_gif(args.gif, frames, fps=6)
+            print(f"Saved GIF (front camera | goal image): {args.gif}")
         rig.close()
         if viewer is not None and viewer.is_running():
             viewer.close()

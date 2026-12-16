@@ -29,7 +29,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from models.device import get_device
+from models.device import amp_dtype, get_device
 from models.dino_wm import TokenPredictor, history_window
 from models.mlp_wm import MLPWorldModel
 from scripts.eval.encoder_test import fit_conv_probe
@@ -66,7 +66,7 @@ def dino_rollout(model, tokens, actions, st, device, batch_size=256, ee=None):
         z_hist = model.normalize(take(tokens, idx, device))
         a_hist = (actions[idx] * valid[..., None])[:, :-1]
         p_hist = ee[idx] if getattr(model, "use_proprio", False) else None
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        with torch.autocast("cuda", dtype=amp_dtype(device), enabled=device.type == "cuda"):
             z = model.rollout(z_hist, a_hist, actions[fut], p_hist)[:, -1]
         preds.append(model.denormalize(z.float()).half().cpu())
     return torch.cat(preds)

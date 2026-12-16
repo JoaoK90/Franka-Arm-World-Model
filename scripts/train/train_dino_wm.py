@@ -47,7 +47,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 
-from models.device import get_device
+from models.device import amp_dtype, get_device
 from models.dino_wm import TokenPredictor, history_window
 from models.probe import load_probe
 from sim.config import DATA_DIR, RENDERS_DIR, repo_path
@@ -164,7 +164,7 @@ def evaluate(model, tokens, actions, windows, device, rollout_weight, probe=None
     n = len(windows[0])
     for i in range(0, n, batch_size):
         batch = tuple(w[i : i + batch_size] for w in windows)
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        with torch.autocast("cuda", dtype=amp_dtype(device), enabled=device.type == "cuda"):
             out = batch_loss(model, tokens, actions, batch, device, rollout_weight, probe, probe_weight, ee)
         tot += np.array([o.item() for o in out]) * len(batch[0])
     model.train()
@@ -296,6 +296,8 @@ def main():
 
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_factor)
     use_amp = device.type == "cuda"
+    autocast_dtype = amp_dtype(device) if use_amp else torch.float32
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp and autocast_dtype == torch.float16)
     names = frames["ep_name"]
     base_meta = {
         "data_dir": repo_path(args.data), "encoder": info["encoder"], "grid": info["grid"],
@@ -319,15 +321,17 @@ def main():
         for i in range(0, n_train, args.batch_size):
             b = perm[i : i + args.batch_size]
             batch = tuple(w[b] for w in train_w)
-            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
+            with torch.autocast("cuda", dtype=autocast_dtype, enabled=use_amp):
                 loss, tf_loss, _, _, roll, _ = batch_loss(model, tokens, actions, batch, device, args.rollout_weight,
                                                           probe, args.probe_weight, ee)
             if not torch.isfinite(loss):
                 raise RuntimeError(f"Non-finite loss at epoch {epoch}, step {step}")
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step()
+            scaler.step(opt)
+            scaler.update()
             sched.step()
             step += 1
             run += loss.item() * len(b)

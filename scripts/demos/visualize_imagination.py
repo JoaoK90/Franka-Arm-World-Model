@@ -64,11 +64,11 @@ def draw_path(img, uv, color, radius=2):
         draw.ellipse([u - radius, v - radius, u + radius, v + radius], fill=color)
 
 
-def with_header(img, text):
-    """(H, W, 3) uint8 -> PIL image with a white strip and `text` on top."""
-    out = Image.new("RGB", (img.shape[1], img.shape[0] + HEADER), "white")
+def with_header(img, text, bg="white", fg=(0, 0, 0)):
+    """(H, W, 3) uint8 -> PIL image with a colored strip and `text` on top."""
+    out = Image.new("RGB", (img.shape[1], img.shape[0] + HEADER), bg)
     out.paste(Image.fromarray(img), (0, HEADER))
-    ImageDraw.Draw(out).text((4, 3), text, fill=(0, 0, 0))
+    ImageDraw.Draw(out).text((4, 3), text, fill=fg)
     return out
 
 
@@ -90,6 +90,9 @@ def main():
     parser.add_argument("--decoder", type=Path, default=ROOT / "checkpoints" / "token_decoder.pt")
     parser.add_argument("--suite", choices=TASK_SUITES, default="hard")
     parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument("--task", type=int, default=None, help="run only this single task index")
+    parser.add_argument("--perturb-step", type=int, default=None, help="teleport the block at this step")
+    parser.add_argument("--keyframes", action="store_true", help="also save a 4-row vertical keyframe PNG")
     parser.add_argument("--max-steps", type=int, default=60)
     parser.add_argument("--tol", type=float, default=0.020)
     parser.add_argument("--goal-from", choices=("image", "pixels", "true"), default="pixels")
@@ -121,7 +124,12 @@ def main():
     print(f"=== Imagination GIFs: {args.ckpt.name} (proprio {predictor.use_proprio}), decoder "
           f"{dec_meta.get('val_psnr_db', float('nan')):.1f} dB, {args.suite} x {args.trials} ===", flush=True)
 
-    for i, task in enumerate(sample_tasks(args.trials, seed=100, suite=args.suite)):
+    if args.task is not None:
+        task_pairs = [(args.task, sample_tasks(args.task + 1, seed=100, suite=args.suite)[args.task])]
+    else:
+        task_pairs = list(enumerate(sample_tasks(args.trials, seed=100, suite=args.suite)))
+
+    for i, task in task_pairs:
         t0 = time.time()
         torch.manual_seed(i)
         env.reset(task)
@@ -133,19 +141,26 @@ def main():
                                       ee_shaping=args.ee_shaping, gripper_source=gripper_source)
         observer.reset()
         agent.reset(cost_fn, seed=i)
-        frames, success = [], False
+        step_frames, gif_frames, success = [], [], False
         for step in range(args.max_steps + 1):
+            if args.perturb_step is not None and step == args.perturb_step:
+                env.move_block(task.perturb_xy)
             state = observer(env)
             dist = float(np.linalg.norm(env.block_xy() - task.goal_xy))
+            is_pert = args.perturb_step is not None and args.perturb_step <= step < args.perturb_step + 3
             if dist <= args.tol or step == args.max_steps:
                 success = dist <= args.tol
                 with torch.no_grad():
                     now = decoder.decode(predictor.denormalize(wm.newest_frame(state)[None]), size=PANEL)[0]
                 blank = np.full((PANEL, PANEL, 3), 245, dtype=np.uint8)
                 done = "success" if success else "out of steps"
-                frames.append(compose([with_header(observer.last_image, f"camera, end ({100 * dist:.1f} cm)"),
-                                       with_header(now, "decoded now"), with_header(blank, done),
-                                       with_header(blank, done), with_header(goal_img, "goal")]))
+                end_bg = (28, 120, 56) if success else (180, 40, 40)
+                end_frame = compose([with_header(observer.last_image, f"camera, end ({100 * dist:.1f} cm)",
+                                                 bg=end_bg, fg=(255, 255, 255)),
+                                     with_header(now, "decoded now"), with_header(blank, done),
+                                     with_header(blank, done), with_header(goal_img, "goal")])
+                step_frames.append(end_frame)
+                gif_frames.append(end_frame)
                 break
             action = agent.act(state)
             with torch.no_grad():
@@ -162,17 +177,44 @@ def main():
             draw_path(cam, project_to_image(model, env.data, VISION_CAMERA, np.hstack([block_path, z_block]),
                                             crop=VISION_CROP), (255, 215, 0), radius=3)
             k = len(decoded) - 1
-            frames.append(compose([
-                with_header(np.asarray(cam), f"camera, step {step} ({100 * dist:.1f} cm)"),
+            if is_pert:
+                cam_panel = with_header(np.asarray(cam), f"PERTURB! step {step} ({100 * dist:.1f} cm)",
+                                        bg=(195, 35, 35), fg=(255, 255, 255))
+            else:
+                cam_panel = with_header(np.asarray(cam), f"camera, step {step} ({100 * dist:.1f} cm)")
+            frame = compose([
+                cam_panel,
                 with_header(decoded[0], "decoded now"),
                 with_header(decoded[1], "imagined +1"),
                 with_header(decoded[k], f"imagined +{k}"),
                 with_header(goal_img, "goal"),
-            ]))
+            ])
+            step_frames.append(frame)
+            gif_frames.append(frame)
+            if args.perturb_step is not None and step == args.perturb_step:
+                gif_frames.append(frame)
             env.step(action)
         name = f"{args.suite}_task{i:02d}_{'win' if success else 'fail'}.gif"
-        save_gif(args.out_dir / name, frames, fps=args.fps)
-        print(f"task {i:2d} | {'OK  ' if success else 'FAIL'} | {len(frames) - 1:2d} steps | "
+        save_gif(args.out_dir / name, gif_frames, fps=args.fps)
+        if args.keyframes and step_frames:
+            last = len(step_frames) - 1
+            if args.perturb_step is not None and last > args.perturb_step:
+                k0 = max(0, min(4, args.perturb_step - 1))
+                k1 = args.perturb_step
+                k2 = min(last - 1, args.perturb_step + max(1, (last - args.perturb_step) // 2))
+                idxs = [k0, k1, k2, last]
+            else:
+                idxs = [0, last // 3, (2 * last) // 3, last]
+            gap = np.full((6, step_frames[0].shape[1], 3), 255, dtype=np.uint8)
+            rows = []
+            for r_idx, k_idx in enumerate(idxs):
+                if r_idx > 0:
+                    rows.append(gap)
+                rows.append(step_frames[k_idx])
+            kf_path = (args.out_dir / name).with_name((args.out_dir / name).stem + "_keyframes.png")
+            Image.fromarray(np.concatenate(rows, axis=0)).save(kf_path)
+            print(f"  keyframes -> {kf_path}")
+        print(f"task {i:2d} | {'OK  ' if success else 'FAIL'} | {len(step_frames) - 1:2d} steps | "
               f"{time.time() - t0:5.1f} s -> {args.out_dir / name}", flush=True)
     rig.close()
 
