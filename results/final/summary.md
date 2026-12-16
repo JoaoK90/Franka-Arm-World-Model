@@ -4,12 +4,19 @@ Success = block within 2 cm of the goal. Visual rows use the contact cost; goal 
 
 | Row | Suite | Success | Mean final dist (cm) | Median (cm) | Mean steps | Plan (ms/step) | Goal error (cm) |
 |---|---|---|---|---|---|---|---|
+| mlp | hard (100) | 100% | 1.12 | - | 20.3 | 14 | exact |
+| mlp | hard + perturbation (100) | 100% | 0.99 | - | 29.3 | 14 | exact |
+| mlp | standard (50) | 100% | 1.19 | - | 14.9 | 14 | exact |
+| mlp | standard + perturbation (50) | 100% | 1.10 | - | 21.2 | 14 | exact |
 | ref | hard (100) | 77% | 2.36 | 1.72 | 42.4 | 218 | 1.04 |
 | ref | standard (50) | 90% | 1.63 | 1.65 | 29.9 | 219 | 0.82 |
 | ref | hard + perturbation (30) | 77% | 1.85 | 1.73 | 42.2 | 219 | 1.12 |
 | ref_pix | hard (100) | 61% | 3.43 | 1.85 | 45.2 | 224 | 0.30 |
 | ref_pix | standard (50) | 90% | 1.59 | 1.33 | 30.9 | 225 | 0.29 |
 | ref_pix | hard + perturbation (30) | 83% | 1.80 | 1.51 | 39.6 | 225 | 0.32 |
+| ref_kin | hard (100) | 69% | 3.60 | 1.70 | 43.6 | 224 | 0.30 |
+| ref_kin | standard (50) | 84% | 2.21 | 1.56 | 30.9 | 224 | 0.29 |
+| ref_kin | hard + perturbation (30) | 63% | 2.58 | 1.80 | 45.1 | 224 | 0.32 |
 | a | hard (100) | 100% | 1.19 | 1.17 | 25.4 | 224 | 0.30 |
 | a | standard (50) | 100% | 1.27 | 1.19 | 22.8 | 224 | 0.29 |
 | a | hard + perturbation (30) | 97% | 1.38 | 1.49 | 32.5 | 224 | 0.32 |

@@ -217,8 +217,10 @@ Benchmark rows (contact cost, 256 samples × 4 iterations): `mlp` (position MLP,
 
 | Row | Hard (100) | Standard (50) | Hard + perturbation (30) | Mean final distance, hard | Mean steps, hard |
 |---|---|---|---|---|---|
+| `mlp`: position MLP, true positions, shaped cost | 100% | 100% | 100% (all 100 tasks) | 1.12 cm | 20.3 |
 | `ref`: earlier small model, goal and gripper read by its probe | 77% | 90% | 77% | 2.36 cm | 42.4 |
 | `ref_pix`: `ref` with the goal from red pixels | 61% | 90% | 83% | 3.43 cm | 45.2 |
+| `ref_kin`: `ref_pix` with the gripper from kinematics | 69% | 84% | 63% | 3.60 cm | 43.6 |
 | **`a`: final model, goal from red pixels, gripper from kinematics** | **100%** | **100%** | **97%** | **1.19 cm** | **25.4** |
 | `b`: `a` with the gripper position as model input | 100% | 96% | 100% | 1.16 cm | 25.3 |
 | `a_true`: `a` with the exact goal | 99% | – | – | 1.35 cm | 26.5 |
@@ -232,8 +234,8 @@ Block position read from tokens predicted K steps ahead, pushing test episodes (
 | `dino_wm_final_a.pt` | 0.69 | 0.80 | 1.04 | 1.35 | 0.81 |
 | `dino_wm_final_b.pt` | 0.69 | 0.79 | 1.00 | 1.31 | 0.80 |
 
-- The final model solves every hard and standard task, in 25 steps on the hard tasks against 42 for the earlier small model (the position MLP with the shaped cost needs about 21 in docs/ROADMAP.md). Its predictions 10 steps ahead are off by 29% less than the small model's, 36% less while the block moves: 5,000 pushing episodes instead of 1,000 and a 5-step rollout loss.
-- With the final probe, the goal read from red pixels is as good as the exact goal (100% against 99%). With the earlier probe it lowers hard success from 77% to 61%, mostly through tasks that stop 2–4 cm from the goal: that probe misreads the block in the final scene the same way it misreads it in the goal image, an error the probe-read goal cancels and an exact goal does not.
+- From camera frames alone, the final model matches the position MLP's success on every suite (100% hard and standard, 97% against 100% with a perturbation) and needs 25 steps on the hard tasks, against 20 for the MLP and 42 for the earlier small model. Its predictions 10 steps ahead are off by 29% less than the small model's, 36% less while the block moves: 5,000 pushing episodes instead of 1,000 and a 5-step rollout loss.
+- With the final probe, the goal read from red pixels is as good as the exact goal (100% against 99%). With the earlier probe, neither exact reading helps: the goal from red pixels lowers hard success from 77% to 61%, mostly through tasks that stop 2–4 cm from the goal, and the gripper from kinematics then gives a mixed result (69% hard, but lower on standard and with a perturbation). That probe misreads the block the same way in the final scene, in the goal image and next to its own gripper reading, so its errors cancel as long as every position comes from it; mixing in exact positions exposes them.
 - The gripper position as model input (`b`) gives no measurable gain: the arm is already in the tokens.
 - The token decoder reconstructs validation frames at 37.7 dB PSNR, so the imagination GIFs show the scenes the model predicts with little decoder error.
 - The cost uses a probe trained with simulator positions (in training and planning), the robot's own gripper position, and a hand-written red-pixel detector for the goal: it is a position cost read out of imagined DINOv2 tokens, not a pixel-only cost. The tasks (seed 100) are those the cost settings were developed on; a fresh task seed is the stricter test.
