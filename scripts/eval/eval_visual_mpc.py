@@ -119,7 +119,7 @@ def plot_results(results, out_path, title):
 
 def main():
     parser = argparse.ArgumentParser(description="Visual MPC benchmark with DINO-WM.")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_final_a.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_final.pt")
     parser.add_argument("--suite", choices=TASK_SUITES, default="hard")
     parser.add_argument("--trials", type=int, default=50)
     parser.add_argument("--max-steps", type=int, default=60)

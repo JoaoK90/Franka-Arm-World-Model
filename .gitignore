@@ -33,8 +33,8 @@ logs/
 !/checkpoints/dino_wm_small.pt
 !/checkpoints/token_probe_2k.pt
 # Final run (scripts/final_run.py): both planning models, their probe and the token decoder.
-!/checkpoints/dino_wm_final_a.pt
-!/checkpoints/dino_wm_final_b.pt
+!/checkpoints/dino_wm_final.pt
+!/checkpoints/dino_wm_final_proprio.pt
 !/checkpoints/token_probe_final.pt
 !/checkpoints/token_decoder.pt
 

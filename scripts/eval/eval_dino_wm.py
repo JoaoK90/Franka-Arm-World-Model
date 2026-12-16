@@ -84,7 +84,7 @@ def mlp_rollout(mlp, frames, st, device):
 def main():
     parser = argparse.ArgumentParser(description="Evaluate DINO-WM vs. the MLP world model.")
     parser.add_argument("--data", type=Path, default=None, help="default: the dataset the checkpoint was trained on")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_final_a.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_final.pt")
     parser.add_argument("--mlp", type=Path, default=ROOT / "checkpoints" / "mlp_pos5000_e100.pt")
     parser.add_argument("--probe-frames", type=int, default=26000, help="training frames for the block probe")
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "dino_wm_eval.png")
