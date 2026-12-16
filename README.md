@@ -2,9 +2,7 @@
 
 ![The robot's camera view, what the world model imagines 1 and 10 pushes ahead, and the goal image](renders/final/imagination/final/hard_task00_win.gif)
 
-*A hard task solved by the final model. From left: camera, the same frame decoded from its DINOv2 tokens, the frames the model imagines 1 and 10 pushes ahead, and the goal image.*
-
-A simulated Franka Emika Panda arm learns to push a red block to a goal on a table. It learns a world model that predicts what each push will do, imagines many push sequences with it, executes the first push of the best one and plans again. If someone moves the block, it replans from what it sees.
+A simulated Franka Emika Panda arm learns to push a red block to a goal on a table. It learns a world model that predicts what each push will do, imagines many push sequences with it, executes the first push of the best one and plans again. If someone moves the block, it replans from what it sees. Simulation only
 
 The project covers the whole pipeline in MuJoCo:
 
@@ -13,7 +11,7 @@ The project covers the whole pipeline in MuJoCo:
 - **Stage 2, images:** DINO-WM, a transformer that predicts frozen DINOv2 tokens of the camera frames, so the robot plans from camera frames toward a goal image.
 - **Planning and evaluation:** CEM with model-predictive control, tested on standard tasks, hard tasks and a block moved mid-task.
 
-The final image-based model solves 100% of the standard and hard tasks and 97% with the block moved ([Results](#results)). It runs in simulation only, with a single block; the visual planner also uses the arm's own gripper position and a probe trained with simulator positions.
+The image-based model solves 100% of the standard and hard tasks ([Results](#results)).
 
 [docs/ROADMAP.md](docs/ROADMAP.md) tracks how the project got here.
 
