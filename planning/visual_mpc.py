@@ -17,6 +17,7 @@ import mujoco
 import numpy as np
 import torch
 
+from models.device import amp_dtype
 from models.dino_wm import step_gripper
 from planning.costs import block_token_weights, make_probe_push_cost, make_token_goal_cost
 from sim.camera import image_to_table, red_block_mask
@@ -72,7 +73,7 @@ class TokenWorldModel:
     def rollout(self, states, actions):
         """(S, n), (S, K, 2) -> (S, K+1, N, D) z-scored tokens: the current frame, then K imagined frames."""
         z_hist, a_hist, p_hist = self.unpack(states)
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=states.is_cuda):
+        with torch.autocast("cuda", dtype=amp_dtype(states.device), enabled=states.is_cuda):
             future = self.predictor.rollout(z_hist, a_hist, actions, p_hist).float()
         return torch.cat([z_hist[:, -1:], future], dim=1)
 
