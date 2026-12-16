@@ -10,7 +10,7 @@
   "goal_arm": "behind",
   "weight_floor": null,
   "perturb_step": 15,
-  "checkpoint": "checkpoints/dino_wm_final_b.pt",
+  "checkpoint": "checkpoints/dino_wm_final_proprio.pt",
   "history": 1,
   "proprio": true,
   "probe": "checkpoints/token_probe_final.pt",

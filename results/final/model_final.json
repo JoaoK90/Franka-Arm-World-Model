@@ -1,5 +1,5 @@
 {
-  "checkpoint": "checkpoints/dino_wm_final_a.pt",
+  "checkpoint": "checkpoints/dino_wm_final.pt",
   "data": "data/token_dataset_5k",
   "history": 1,
   "proprio": false,

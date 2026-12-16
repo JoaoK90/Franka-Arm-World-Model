@@ -85,7 +85,7 @@ def compose(panels):
 
 def main():
     parser = argparse.ArgumentParser(description="GIFs of what DINO-WM imagines during visual MPC.")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_final_a.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_final.pt")
     parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe_final.pt")
     parser.add_argument("--decoder", type=Path, default=ROOT / "checkpoints" / "token_decoder.pt")
     parser.add_argument("--suite", choices=TASK_SUITES, default="hard")

@@ -4,18 +4,18 @@ Both planning models follow the shipped small model's recipe (history 1, 0.9M pa
 loss, two training stages), trained on 5,000 pushing + 2,000 free-motion episodes with a 5-step
 rollout loss:
 
-    A   tokens and actions
-    B   A + the gripper position as input (proprioception)
+    final           tokens and actions
+    final_proprio   final + the gripper position as input (proprioception)
 
 Benchmark rows (visual rows use the contact cost; each runs hard, standard and hard with a perturbation):
 
-    mlp       position MLP with the shaped cost: the ceiling
-    ref       shipped small model and probe, goal read by the probe, gripper read by the probe
-    ref_pix   ref, goal read by the red-pixel detector
-    ref_kin   ref_pix, gripper from kinematics
-    a, b      model A / B with the new probe, goal from red pixels, gripper from kinematics
-    a_true    model A with the exact goal (hard only): how much error the goal reading still adds
-    b_true    the same for model B
+    mlp                          position MLP with the shaped cost: the ceiling
+    small                        shipped small model and probe, goal and gripper read by the probe
+    small_pixel_goal             small, goal read by the red-pixel detector
+    small_pixel_goal_kinematics  small_pixel_goal, gripper from kinematics
+    final, final_proprio         the new models and probe, goal from red pixels, gripper from kinematics
+    final_exact_goal             final with the exact goal (hard only): how much error the goal reading adds
+    final_proprio_exact_goal     the same for final_proprio
 
 Every step skips outputs that already exist, so a failed step can simply be run again. --quick runs
 every step on tiny data into separate folders (data/final_quick, checkpoints/final_quick,
@@ -27,7 +27,7 @@ Usage:
     python scripts/final_run.py all               # every step in order
     python scripts/final_run.py --list            # the step names
 
-Steps: data, probe, train-a, train-b, decoder, model-eval, eval-<row> (one row), evals (every row),
+Steps: data, probe, train-final, train-final_proprio, decoder, model-eval, eval-<row> (one row), evals (every row),
 viz, summary, all.
 """
 import argparse
@@ -43,6 +43,9 @@ PY = sys.executable
 
 SMALL_RECIPE = ["--history", "1", "--d-model", "128", "--depth", "4", "--heads", "4", "--dropout", "0",
                 "--save-every", "0"]
+
+# Planning models: name -> extra training flags. Checkpoints are checkpoints/dino_wm_<name>.pt.
+MODELS = {"final": [], "final_proprio": ["--proprio"]}
 
 
 @dataclass
@@ -96,8 +99,8 @@ class Config:
     def probe(self):
         return self.ckpt / "token_probe_final.pt"
 
-    def model(self, variant):
-        return self.ckpt / f"dino_wm_final_{variant}.pt"
+    def model(self, name):
+        return self.ckpt / f"dino_wm_{name}.pt"
 
     @property
     def decoder_ckpt(self):
@@ -185,21 +188,19 @@ def step_probe(cfg):
                        "--steps", cfg.probe_steps, "--out", cfg.probe])
 
 
-def step_train(cfg, variant):
+def step_train(cfg, name):
     """Two stages, as the shipped small model: then 20 more epochs at a lower learning rate."""
-    final, stage1 = cfg.model(variant), cfg.ckpt / f"dino_wm_final_{variant}_stage1.pt"
-    if done(final, f"model {variant.upper()}"):
+    final, stage1 = cfg.model(name), cfg.ckpt / f"dino_wm_{name}_stage1.pt"
+    if done(final, f"model {name}"):
         return
     common = [PY, "-u", "scripts/train/train_dino_wm.py", "--data", cfg.push_tok, "--extra-data", cfg.free_tok,
-              "--probe", cfg.probe, "--rollout-steps", cfg.rollout_steps, *SMALL_RECIPE]
-    if variant == "b":
-        common.append("--proprio")
-    if not done(stage1, f"model {variant.upper()} stage 1"):
-        run(cfg, f"train-{variant}", [*common, "--epochs", cfg.epochs[0], "--out", stage1,
-                                      "--plot", cfg.renders / f"dino_wm_final_{variant}_stage1_loss.png"])
-    run(cfg, f"train-{variant}", [*common, "--epochs", cfg.epochs[1], "--init", stage1, "--lr", 1e-4,
-                                  "--warmup-steps", 200, "--out", final,
-                                  "--plot", cfg.renders / f"dino_wm_final_{variant}_loss.png"])
+              "--probe", cfg.probe, "--rollout-steps", cfg.rollout_steps, *SMALL_RECIPE, *MODELS[name]]
+    if not done(stage1, f"model {name} stage 1"):
+        run(cfg, f"train-{name}", [*common, "--epochs", cfg.epochs[0], "--out", stage1,
+                                   "--plot", cfg.renders / f"dino_wm_{name}_stage1_loss.png"])
+    run(cfg, f"train-{name}", [*common, "--epochs", cfg.epochs[1], "--init", stage1, "--lr", 1e-4,
+                               "--warmup-steps", 200, "--out", final,
+                               "--plot", cfg.renders / f"dino_wm_{name}_loss.png"])
 
 
 def step_decoder(cfg):
@@ -214,7 +215,7 @@ def step_decoder(cfg):
 
 def step_model_eval(cfg):
     """Prediction quality of the shipped model and both new ones on the pushing test episodes."""
-    for name, ckpt in (("small", cfg.shipped["model"]), ("final_a", cfg.model("a")), ("final_b", cfg.model("b"))):
+    for name, ckpt in (("small", cfg.shipped["model"]), *((m, cfg.model(m)) for m in MODELS)):
         out = cfg.results / f"model_{name}.json"
         if done(out, f"model evaluation {name}"):
             continue
@@ -225,18 +226,32 @@ def step_model_eval(cfg):
 
 def visual_rows(cfg):
     shipped = (cfg.shipped["model"], cfg.shipped["probe"])
+    all_suites = ("hard", "standard", "perturb")
     return {
-        "ref": (*shipped, "image", "probe", ("hard", "standard", "perturb")),
-        "ref_pix": (*shipped, "pixels", "probe", ("hard", "standard", "perturb")),
-        "ref_kin": (*shipped, "pixels", "kinematics", ("hard", "standard", "perturb")),
-        "a": (cfg.model("a"), cfg.probe, "pixels", "kinematics", ("hard", "standard", "perturb")),
-        "b": (cfg.model("b"), cfg.probe, "pixels", "kinematics", ("hard", "standard", "perturb")),
-        "a_true": (cfg.model("a"), cfg.probe, "true", "kinematics", ("hard",)),
-        "b_true": (cfg.model("b"), cfg.probe, "true", "kinematics", ("hard",)),
+        "small": (*shipped, "image", "probe", all_suites),
+        "small_pixel_goal": (*shipped, "pixels", "probe", all_suites),
+        "small_pixel_goal_kinematics": (*shipped, "pixels", "kinematics", all_suites),
+        "final": (cfg.model("final"), cfg.probe, "pixels", "kinematics", all_suites),
+        "final_proprio": (cfg.model("final_proprio"), cfg.probe, "pixels", "kinematics", all_suites),
+        "final_exact_goal": (cfg.model("final"), cfg.probe, "true", "kinematics", ("hard",)),
+        "final_proprio_exact_goal": (cfg.model("final_proprio"), cfg.probe, "true", "kinematics", ("hard",)),
     }
 
 
-ROW_NAMES = ("mlp", "ref", "ref_pix", "ref_kin", "a", "b", "a_true", "b_true")
+# Benchmark rows and their labels in summary.md
+ROW_LABELS = {
+    "mlp": "Position MLP, exact positions",
+    "small": "Earlier small DINO-WM, goal and gripper read by its probe",
+    "small_pixel_goal": "Earlier small DINO-WM, goal from red pixels",
+    "small_pixel_goal_kinematics": "Earlier small DINO-WM, goal from red pixels, gripper from kinematics",
+    "final": "Final DINO-WM",
+    "final_proprio": "Final DINO-WM with the gripper position as input",
+    "final_exact_goal": "Final DINO-WM, exact goal",
+    "final_proprio_exact_goal": "Final DINO-WM with the gripper position as input, exact goal",
+}
+ROW_NAMES = tuple(ROW_LABELS)
+MODEL_LABELS = {"small": "Earlier small DINO-WM", "final": "Final DINO-WM",
+                "final_proprio": "Final DINO-WM with the gripper position as input"}
 
 
 def step_eval(cfg, row):
@@ -262,11 +277,11 @@ def step_eval(cfg, row):
 
 
 def step_viz(cfg):
-    for variant in ("a", "b"):
-        out_dir = cfg.renders / "imagination" / f"model_{variant}"
-        if done(out_dir, f"imagination GIFs of model {variant.upper()}"):
+    for name in MODELS:
+        out_dir = cfg.renders / "imagination" / name
+        if done(out_dir, f"imagination GIFs of model {name}"):
             continue
-        run(cfg, "viz", [PY, "-u", "scripts/demos/visualize_imagination.py", "--ckpt", cfg.model(variant),
+        run(cfg, "viz", [PY, "-u", "scripts/demos/visualize_imagination.py", "--ckpt", cfg.model(name),
                          "--probe", cfg.probe, "--decoder", cfg.decoder_ckpt, "--suite", "hard",
                          "--trials", cfg.viz_trials, "--max-steps", cfg.max_steps, *cfg.cem, "--out-dir", out_dir])
 
@@ -280,7 +295,7 @@ def step_summary(cfg):
     lines = ["# Final run results", "",
              "Success = block within 2 cm of the goal. Visual rows use the contact cost; "
              "goal error = distance between the goal position the cost used and the true goal.", ""]
-    lines += ["| Row | Suite | Success | Mean final dist (cm) | Median (cm) | Mean steps | Plan (ms/step) | Goal error (cm) |",
+    lines += ["| Controller | Suite | Success | Mean final dist (cm) | Median (cm) | Mean steps | Plan (ms/step) | Goal error (cm) |",
               "|---|---|---|---|---|---|---|---|"]
     for row in ROW_NAMES:
         if row == "mlp":
@@ -291,7 +306,7 @@ def step_summary(cfg):
                 for label, shown in (("MPC CEM", suite), ("MPC + Perturb", f"{suite} + perturbation")):
                     s = d["results"].get(label)
                     if s:
-                        lines.append(f"| mlp | {shown} ({d['trials']}) | {100 * s['success_rate']:.0f}% | "
+                        lines.append(f"| {ROW_LABELS['mlp']} | {shown} ({d['trials']}) | {100 * s['success_rate']:.0f}% | "
                                      f"{s['mean_dist_cm']:.2f} | - | {s['mean_steps']:.1f} | {s['mean_plan_ms']:.0f} | exact |")
             continue
         for suite in ("hard", "standard", "perturb"):
@@ -301,22 +316,22 @@ def step_summary(cfg):
             s, g = d["summary"], d.get("goal_error") or {}
             shown = "hard + perturbation" if suite == "perturb" else suite
             goal = f"{g['mean_cm']:.2f}" if g else "-"
-            lines.append(f"| {row} | {shown} ({d['trials']}) | {100 * s['success_rate']:.0f}% | {s['mean_dist_cm']:.2f} | "
+            lines.append(f"| {ROW_LABELS[row]} | {shown} ({d['trials']}) | {100 * s['success_rate']:.0f}% | {s['mean_dist_cm']:.2f} | "
                          f"{s['median_dist_cm']:.2f} | {s['mean_steps']:.1f} | {s['mean_plan_ms']:.0f} | {goal} |")
 
-    model_rows = [(n, load(f"model_{n}")) for n in ("small", "final_a", "final_b")]
+    model_rows = [(n, load(f"model_{n}")) for n in MODEL_LABELS]
     if any(d for _, d in model_rows):
         lines += ["", "Prediction error of the block position read from tokens predicted K steps ahead (cm, "
                       "pushing test episodes): the world model alone, and on starts where the block stays still "
                       "(imagined drift a planner could exploit).", "",
-                  "| Model | Proprio | K=1 | K=5 | K=10 | K=10, block moving | K=10 drift, block still |",
-                  "|---|---|---|---|---|---|---|"]
+                  "| Model | K=1 | K=5 | K=10 | K=10, block moving | K=10 drift, block still |",
+                  "|---|---|---|---|---|---|"]
         for name, d in model_rows:
             if d is None:
                 continue
             t = d["block_error_cm"]
             fmt = lambda v: f"{v:.2f}" if v is not None else "-"
-            lines.append(f"| {name} | {d['proprio']} | {fmt(t['all']['1']['dino'])} | {fmt(t['all']['5']['dino'])} | "
+            lines.append(f"| {MODEL_LABELS[name]} | {fmt(t['all']['1']['dino'])} | {fmt(t['all']['5']['dino'])} | "
                          f"{fmt(t['all']['10']['dino'])} | {fmt(t['moving']['10']['dino'])} | "
                          f"{fmt(t['still']['10']['predictor'])} |")
 
@@ -332,7 +347,7 @@ def step_summary(cfg):
     print(f"\nSaved: {out}")
 
 
-STEPS = ["data", "probe", "train-a", "train-b", "decoder", "model-eval", *[f"eval-{r}" for r in ROW_NAMES],
+STEPS = ["data", "probe", *[f"train-{m}" for m in MODELS], "decoder", "model-eval", *[f"eval-{r}" for r in ROW_NAMES],
          "evals", "viz", "summary", "all"]
 
 
@@ -341,8 +356,8 @@ def run_step(cfg, name):
         step_data(cfg)
     elif name == "probe":
         step_probe(cfg)
-    elif name in ("train-a", "train-b"):
-        step_train(cfg, name[-1])
+    elif name.startswith("train-"):
+        step_train(cfg, name[6:])
     elif name == "decoder":
         step_decoder(cfg)
     elif name == "model-eval":
@@ -357,7 +372,7 @@ def run_step(cfg, name):
     elif name == "summary":
         step_summary(cfg)
     elif name == "all":
-        for s in ("data", "probe", "train-a", "train-b", "decoder", "model-eval", "evals", "viz", "summary"):
+        for s in ("data", "probe", *[f"train-{m}" for m in MODELS], "decoder", "model-eval", "evals", "viz", "summary"):
             run_step(cfg, s)
 
 
