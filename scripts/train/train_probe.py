@@ -27,7 +27,7 @@ import numpy as np
 from models.device import get_device
 from models.probe import save_probe, train_conv_probe
 from scripts.train.train_dino_wm import load_token_dataset
-from sim.config import DATA_DIR
+from sim.config import DATA_DIR, repo_path
 
 TARGETS = ["ee_x", "ee_y", "block_x", "block_y"]  # = the first four entries of the 6D state
 FAR_GAP = 0.10  # gripper-to-block distance (m) above which a frame counts as "gripper far"
@@ -98,9 +98,9 @@ def main():
     reports = {}
     for data_dir, tokens, frames in datasets:
         idx = split_frames(frames, "test")
-        reports[str(data_dir)] = evaluate_probe(probe, tokens[idx], positions(frames, idx))
+        reports[repo_path(data_dir)] = evaluate_probe(probe, tokens[idx], positions(frames, idx))
         n_test = int(np.sum(frames["ep_split"] == "test"))
-        print_report(f"Test errors, {data_dir.name} ({n_test} held-out episodes)", reports[str(data_dir)])
+        print_report(f"Test errors, {data_dir.name} ({n_test} held-out episodes)", reports[repo_path(data_dir)])
 
     main_frames = datasets[0][2]
     info = json.loads((args.data / "info.json").read_text())
@@ -109,11 +109,11 @@ def main():
         "camera": info.get("camera"),
         "encoder": info.get("encoder"),
         "grid": info.get("grid"),
-        "split_from": info.get("split_from"),
-        "data_dir": str(args.data),
-        "extra_data_dirs": [str(d) for d in args.extra_data],
+        "split_from": repo_path(info.get("split_from")),
+        "data_dir": repo_path(args.data),
+        "extra_data_dirs": [repo_path(d) for d in args.extra_data],
         "test_episodes": [str(n) for n, s in zip(main_frames["ep_name"], main_frames["ep_split"]) if s == "test"],
-        **reports[str(args.data)],  # the main dataset's errors
+        **reports[repo_path(args.data)],  # the main dataset's errors
         "test_reports": reports,
     })
     print(f"\nSaved probe: {args.out}")

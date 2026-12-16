@@ -49,7 +49,7 @@ from planning.mpc import (
     run_trial,
     summarize_trials,
 )
-from sim.config import RENDERS_DIR, X_RANGE, Y_RANGE
+from sim.config import RENDERS_DIR, X_RANGE, Y_RANGE, repo_path
 from sim.env import TASK_SUITES, PushEnv, sample_tasks  # noqa: F401  (sample_tasks stays importable from here)
 from sim.robot import load_model
 
@@ -161,7 +161,7 @@ def main():
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps({
             "suite": args.suite, "trials": args.trials, "max_steps": args.max_steps, "tol": args.tol,
-            "ee_shaping": args.ee_shaping, "checkpoint": str(args.ckpt), "results": results, "per_trial": per_trial,
+            "ee_shaping": args.ee_shaping, "checkpoint": repo_path(args.ckpt), "results": results, "per_trial": per_trial,
         }, indent=2))
         print(f"Saved results JSON:   {args.json}")
 

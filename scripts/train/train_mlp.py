@@ -28,7 +28,7 @@ from torch.utils.data import DataLoader, TensorDataset
 from models.device import get_device
 from models.mlp_wm import MLPWorldModel, episode_to_arrays
 from models.splits import split_episodes
-from sim.config import DATA_DIR, RENDERS_DIR
+from sim.config import DATA_DIR, RENDERS_DIR, repo_path
 
 
 def load_episodes(data_dir):
@@ -209,7 +209,7 @@ def main():
             model.save_checkpoint(
                 args.out,
                 extra_meta={
-                    "data_dir": str(args.data),
+                    "data_dir": repo_path(args.data),
                     "split_seed": args.seed,
                     "val_episodes": [name for name, _, _ in val_eps],
                     "test_episodes": [name for name, _, _ in test_eps],

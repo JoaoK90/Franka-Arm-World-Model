@@ -25,7 +25,7 @@ if str(ROOT) not in sys.path:
 
 from models.dino_encoder import DinoEncoder
 from scripts.train.train_mlp import split_episodes
-from sim.config import DATA_DIR, VISION_CAMERA
+from sim.config import DATA_DIR, VISION_CAMERA, repo_path
 
 
 def mlp_split(pos_dir, seed=0):
@@ -110,8 +110,8 @@ def main():
         "dtype": "float16",
         "camera": VISION_CAMERA,
         "preprocessing": "stored dataset frames (already cropped and resized), encoded with crop=None",
-        "source": str(args.images),
-        "split_from": str(args.pos),
+        "source": repo_path(args.images),
+        "split_from": repo_path(args.pos),
         "split_seed": args.split_seed,
         "episodes_per_split": counts,
     }
