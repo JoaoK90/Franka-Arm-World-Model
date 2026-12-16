@@ -36,6 +36,7 @@ from planning.visual_mpc import (
     goal_token_weights,
     make_visual_cost,
     probe_block_surprise,
+    read_goal_from_pixels,
     render_goal_image,
 )
 from sim.camera import CameraRig
@@ -47,11 +48,15 @@ from sim.utils import save_gif, side_by_side
 
 def main():
     parser = argparse.ArgumentParser(description="Visual MPC demo (DINO-WM + CEM, camera only).")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_small.pt")
-    parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe_2k.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_final_a.pt")
+    parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe_final.pt")
     parser.add_argument("--cost", choices=VISUAL_COSTS, default="contact")
     parser.add_argument("--goal-arm", choices=GOAL_ARM_POSES, default="behind", help="arm pose in the goal image")
     parser.add_argument("--ee-shaping", type=float, default=0.15)
+    parser.add_argument("--goal-from", choices=("image", "pixels", "true"), default="pixels",
+                        help="goal position read by the probe or the red-pixel detector, or the exact one")
+    parser.add_argument("--gripper-from", choices=("probe", "kinematics"), default="kinematics",
+                        help="gripper positions read by the probe, or from kinematics")
     parser.add_argument("--suite", choices=TASK_SUITES, default="standard")
     parser.add_argument("--task", type=int, default=0, help="task index in the benchmark task set")
     parser.add_argument("--max-steps", type=int, default=60)
@@ -83,12 +88,16 @@ def main():
     env.reset(task)  # the goal image shows the start scene with the block moved to the goal
     goal_image = render_goal_image(model, env.data, rig, task, env.q, args.goal_arm)
     weights = goal_token_weights(model, env.data, rig, observer, task, env.q) if args.cost == "weighted" else None
-    cost_fn, goal_read = make_visual_cost(args.cost, observer.encode(goal_image), probe, predictor,
-                                          ee_shaping=args.ee_shaping, token_weights=weights)
+    goal_xy = task.goal_xy if args.goal_from == "true" else None
+    if args.goal_from == "pixels":
+        goal_xy, _ = read_goal_from_pixels(model, env.data, rig, task, env.q)
+    cost_fn, goal_read = make_visual_cost(args.cost, observer.encode(goal_image), probe, predictor, goal_xy=goal_xy,
+                                          ee_shaping=args.ee_shaping, token_weights=weights,
+                                          gripper_source=(lambda: wm.gripper_xy) if args.gripper_from == "kinematics" else None)
     print(f"Task {args.task} ({args.suite}): block {np.round(task.block_pose[:2], 3)} -> goal "
           f"{task.goal_xy.round(3)} | cost={args.cost}, goal arm={args.goal_arm} | device={device}")
     if goal_read is not None:
-        print(f"Goal position read out of the goal image: {goal_read.round(3)}")
+        print(f"Goal position used by the cost ({args.goal_from}): {goal_read.round(3)}")
 
     viewer = None
     if not args.headless:

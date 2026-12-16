@@ -34,7 +34,7 @@ from models.dino_wm import TokenPredictor, history_window
 from models.mlp_wm import MLPWorldModel
 from scripts.eval.encoder_test import fit_conv_probe
 from scripts.train.train_dino_wm import load_token_dataset, take
-from sim.config import DATA_DIR, RENDERS_DIR
+from sim.config import DATA_DIR, RENDERS_DIR, repo_path
 
 HORIZONS = (1, 3, 5, 10)
 
@@ -84,7 +84,7 @@ def mlp_rollout(mlp, frames, st, device):
 def main():
     parser = argparse.ArgumentParser(description="Evaluate DINO-WM vs. the MLP world model.")
     parser.add_argument("--data", type=Path, default=None, help="default: the dataset the checkpoint was trained on")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_ms5k.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_final_a.pt")
     parser.add_argument("--mlp", type=Path, default=ROOT / "checkpoints" / "mlp_pos5000_e100.pt")
     parser.add_argument("--probe-frames", type=int, default=26000, help="training frames for the block probe")
     parser.add_argument("--plot", type=Path, default=RENDERS_DIR / "dino_wm_eval.png")
@@ -94,7 +94,9 @@ def main():
 
     device = get_device(args.device)
     model, meta = TokenPredictor.load_checkpoint(args.ckpt, device=device)
-    args.data = args.data or Path(meta.get("data_dir", DATA_DIR / "token_dataset_5k"))
+    if args.data is None:  # the training dataset, looked up under data/ when trained on another machine
+        trained_on = Path(meta.get("data_dir", DATA_DIR / "token_dataset_5k"))
+        args.data = trained_on if trained_on.exists() else DATA_DIR / Path(str(trained_on).replace("\\", "/")).name
     tokens_np, frames = load_token_dataset(args.data)
     tokens = torch.from_numpy(np.ascontiguousarray(tokens_np))  # stays in RAM; batches go to the GPU
     actions = torch.from_numpy(frames["actions"]).to(device)
@@ -183,7 +185,7 @@ def main():
                 tables[sel][str(k)]["n"] = int(m.sum())
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps({
-            "checkpoint": str(args.ckpt), "data": str(args.data), "history": model.history,
+            "checkpoint": repo_path(args.ckpt), "data": repo_path(args.data), "history": model.history,
             "proprio": bool(getattr(model, "use_proprio", False)), "test_episodes": len(test_names),
             "block_error_cm": tables,
             "token_mse": {str(k): {"model": rows[k]["lat_model"], "copy": rows[k]["lat_copy"]} for k in HORIZONS},

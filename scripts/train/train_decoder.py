@@ -29,7 +29,7 @@ import torch.nn.functional as F
 from models.decoder import TokenDecoder, psnr, resize_frames
 from models.device import get_device
 from scripts.train.train_dino_wm import load_token_dataset
-from sim.config import DATA_DIR, RENDERS_DIR, VISION_CAMERA
+from sim.config import DATA_DIR, RENDERS_DIR, VISION_CAMERA, repo_path
 
 
 def load_pairs(tokens_np, frames, images_dir, split, n_episodes, size):
@@ -118,7 +118,7 @@ def main():
 
     val_psnr, val_l1 = evaluate(decoder, va_tok, va_img, device)
     decoder.save_checkpoint(args.out, meta={
-        "tokens": str(args.tokens), "images": str(args.images), "train_episodes": n_tr, "val_episodes": n_va,
+        "tokens": repo_path(args.tokens), "images": repo_path(args.images), "train_episodes": n_tr, "val_episodes": n_va,
         "steps": args.steps, "val_psnr_db": val_psnr, "val_l1": val_l1,
     })
     print(f"\nVal PSNR {val_psnr:.2f} dB, L1 {val_l1:.4f} -> {args.out}")

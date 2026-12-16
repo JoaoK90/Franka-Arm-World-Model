@@ -50,7 +50,7 @@ import torch
 from models.device import get_device
 from models.dino_wm import TokenPredictor, history_window
 from models.probe import load_probe
-from sim.config import DATA_DIR, RENDERS_DIR
+from sim.config import DATA_DIR, RENDERS_DIR, repo_path
 
 
 def load_token_dataset(data_dir):
@@ -298,13 +298,13 @@ def main():
     use_amp = device.type == "cuda"
     names = frames["ep_name"]
     base_meta = {
-        "data_dir": str(args.data), "encoder": info["encoder"], "grid": info["grid"],
+        "data_dir": repo_path(args.data), "encoder": info["encoder"], "grid": info["grid"],
         "rollout_steps": args.rollout_steps, "rollout_weight": args.rollout_weight, "proprio": args.proprio,
-        "extra_data_dirs": [str(d) for d in args.extra_data],
-        "probe_loss": str(args.probe) if probe is not None else None,
+        "extra_data_dirs": [repo_path(d) for d in args.extra_data],
+        "probe_loss": repo_path(args.probe) if probe is not None else None,
         "probe_weight": args.probe_weight if probe is not None else 0.0,
         "test_episodes": [str(n) for n, s in zip(names, frames["ep_split"]) if s == "test"],
-        "args": {k: str(v) for k, v in vars(args).items()},
+        "args": {k: repo_path(v) if isinstance(v, Path) else str(v) for k, v in vars(args).items()},
     }
 
     history = {k: [] for k in ("train", "val", "val_tf", "val_last", "val_copy", "val_roll", "val_probe")}

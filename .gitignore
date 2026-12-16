@@ -42,6 +42,10 @@ logs/
 /results/final_quick/
 /renders/final_quick/
 
+# Local archive of older checkpoints and renders
+/checkpoints/old/
+/renders/old/
+
 # Generated renders and videos: keep only the final DINO-WM plots
 /renders/overhead/
 /renders/dino_wm*.png

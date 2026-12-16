@@ -7,7 +7,7 @@ executed, and planning starts again from the new frame. The planner never sees p
 read from the simulator only to score success.
 
 Cost (--cost):
-    token    token distance to the goal image (pure DINO-WM, default)
+    token    token distance to the goal image (pure DINO-WM)
     weighted the same distance, weighted toward the tokens where the block is and where it must go
              (the tokens that change when only the block moves); the others get --weight-floor
     probe    the MLP benchmark's position cost on (ee, block) positions that the token probe
@@ -15,22 +15,23 @@ Cost (--cost):
              --ee-shaping as in eval_cem.py: 0 = block-only cost. With --ee-shaping 0 --goal-from true it
              is a diagnostic that separates the world model's quality from the image cost's
     contact  probe + contact prior: imagined block motion only counts near the gripper, so the
-             planner cannot exploit a model that moves the block without contact
+             planner cannot exploit a model that moves the block without contact (default)
 
 Goal position for the probe costs (--goal-from):
-    image   read out of the goal image by the probe (default)
+    image   read out of the goal image by the probe
     pixels  read out of goal images by the red-pixel detector and the known camera (no learned model);
-            falls back to the probe when the block is hidden in every candidate image
+            falls back to the probe when the block is hidden in every candidate image (default)
     true    the exact goal, as the MLP gets
 
 Gripper positions for the probe costs (--gripper-from):
-    probe       read out of the imagined frames by the probe (default)
+    probe       read out of the imagined frames by the probe
     kinematics  the commanded gripper position plus the plan's actions, clipped to the workspace: the
-                robot knows its own gripper, so this is exact (proprioception)
+                robot knows its own gripper, so this is exact (proprioception; default)
 
 Goal image arm pose (--goal-arm):
     behind  gripper just behind the block at the goal, on the side it pushes from (default)
     start   gripper at its start point, far from the block
+    park    gripper at the fixed parking spot, out of the way
 
 Tasks, start procedure and control loop are the CEM benchmark's (sim/env.py, planning/mpc.py) with the
 same seeds, so results compare directly with the position MLP on the same tasks. With --perturb-step
@@ -38,12 +39,12 @@ the block is teleported mid-run (as in eval_cem.py's "MPC + Perturb"); the contr
 probe reads the block far from where the model predicted it, and replans from scratch.
 
 Usage:
-    python scripts/eval/eval_visual_mpc.py --suite hard --trials 50
-    python scripts/eval/eval_visual_mpc.py --suite hard --trials 5 --samples 256 --iters 4
+    python scripts/eval/eval_visual_mpc.py --suite hard --trials 100      # final configuration (the defaults)
+    python scripts/eval/eval_visual_mpc.py --suite hard --trials 30 --perturb-step 15 --gifs 3
+    python scripts/eval/eval_visual_mpc.py --ckpt checkpoints/dino_wm_small.pt --probe checkpoints/token_probe_2k.pt \
+        --goal-from image --gripper-from probe                            # the shipped small model's setup
+    python scripts/eval/eval_visual_mpc.py --suite standard --trials 10 --cost token     # goal-image token cost
     python scripts/eval/eval_visual_mpc.py --suite standard --trials 10 --cost weighted
-    python scripts/eval/eval_visual_mpc.py --suite standard --trials 10 --cost probe --ee-shaping 0 --goal-from true
-    python scripts/eval/eval_visual_mpc.py --cost contact --suite hard --trials 50 --perturb-step 15 --gifs 3
-    python scripts/eval/eval_visual_mpc.py --cost contact --goal-from pixels --gripper-from kinematics
 """
 import argparse
 import json
@@ -79,7 +80,7 @@ from planning.visual_mpc import (
     render_goal_image,
 )
 from sim.camera import CameraRig
-from sim.config import RENDERS_DIR, VISION_CAMERA, VISION_CROP, X_RANGE, Y_RANGE
+from sim.config import RENDERS_DIR, VISION_CAMERA, VISION_CROP, X_RANGE, Y_RANGE, repo_path
 from sim.env import TASK_SUITES, PushEnv, sample_tasks
 from sim.robot import load_model
 from sim.utils import save_gif, side_by_side
@@ -118,28 +119,28 @@ def plot_results(results, out_path, title):
 
 def main():
     parser = argparse.ArgumentParser(description="Visual MPC benchmark with DINO-WM.")
-    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_small.pt")
+    parser.add_argument("--ckpt", type=Path, default=ROOT / "checkpoints" / "dino_wm_final_a.pt")
     parser.add_argument("--suite", choices=TASK_SUITES, default="hard")
     parser.add_argument("--trials", type=int, default=50)
     parser.add_argument("--max-steps", type=int, default=60)
     parser.add_argument("--tol", type=float, default=0.020, help="success distance to the goal (m)")
     parser.add_argument("--goal-arm", choices=GOAL_ARM_POSES, default="behind")
-    parser.add_argument("--cost", choices=VISUAL_COSTS, default="token")
+    parser.add_argument("--cost", choices=VISUAL_COSTS, default="contact")
     parser.add_argument("--weight-floor", type=float, default=WEIGHT_FLOOR, help="weighted cost: weight of non-block tokens")
-    parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe_2k.pt",
+    parser.add_argument("--probe", type=Path, default=ROOT / "checkpoints" / "token_probe_final.pt",
                         help="token probe for the probe costs and for perturbation detection")
     parser.add_argument("--ee-shaping", type=float, default=0.15,
                         help="probe costs: pull toward the pushing spot behind the block; 0 = block-only cost")
-    parser.add_argument("--goal-from", choices=("image", "pixels", "true"), default="image",
+    parser.add_argument("--goal-from", choices=("image", "pixels", "true"), default="pixels",
                         help="probe costs: goal position read out of the goal image by the probe or by the "
                              "red-pixel detector, or the exact one")
-    parser.add_argument("--gripper-from", choices=("probe", "kinematics"), default="probe",
+    parser.add_argument("--gripper-from", choices=("probe", "kinematics"), default="kinematics",
                         help="probe costs: gripper positions read by the probe, or from kinematics")
     parser.add_argument("--perturb-step", type=int, default=None, help="teleport the block at this step")
     parser.add_argument("--horizon", type=int, default=10)
-    parser.add_argument("--samples", type=int, default=512)
+    parser.add_argument("--samples", type=int, default=256)
     parser.add_argument("--elites", type=int, default=32)
-    parser.add_argument("--iters", type=int, default=5)
+    parser.add_argument("--iters", type=int, default=4)
     parser.add_argument("--gifs", type=int, default=0, help="save GIFs (camera | goal image) of the first N trials")
     parser.add_argument("--gif-dir", type=Path, default=RENDERS_DIR / "visual_mpc")
     parser.add_argument("--plot", type=Path, default=None, help="default: renders/visual_mpc_<suite>[_<cost>].png")
@@ -243,9 +244,9 @@ def main():
             "cost": args.cost, "ee_shaping": args.ee_shaping, "goal_from": args.goal_from,
             "gripper_from": args.gripper_from, "goal_arm": args.goal_arm,
             "weight_floor": args.weight_floor if args.cost == "weighted" else None,
-            "perturb_step": args.perturb_step, "checkpoint": str(args.ckpt), "history": predictor.history,
+            "perturb_step": args.perturb_step, "checkpoint": repo_path(args.ckpt), "history": predictor.history,
             "proprio": bool(getattr(predictor, "use_proprio", False)),
-            "probe": str(args.probe) if probe is not None else None,
+            "probe": repo_path(args.probe) if probe is not None else None,
             "cem": {"horizon": args.horizon, "samples": args.samples, "elites": args.elites, "iters": args.iters},
             "summary": {**summary, "median_dist_cm": 100 * float(np.median(dists))},
             "goal_error": goal_note,

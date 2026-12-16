@@ -9,6 +9,19 @@ SCENE_XML = ASSETS_DIR / "franka_table.xml"
 DATA_DIR = ROOT_DIR / "data"
 RENDERS_DIR = ROOT_DIR / "renders"
 
+
+def repo_path(path):
+    """`path` as saved in checkpoint metadata and result files: relative to the repository root, with
+    forward slashes, so no machine-specific prefix is stored. A path outside the repository keeps only
+    its last component."""
+    if path is None:
+        return None
+    p = Path(str(path).replace("\\", "/"))
+    try:
+        return p.resolve().relative_to(ROOT_DIR).as_posix()
+    except (ValueError, OSError):
+        return p.name if p.is_absolute() else p.as_posix()
+
 # Robot kinematics
 TIP_OFFSET = np.array([0.0, 0.0, 0.1034], dtype=float)
 GRIPPER_DOWN = np.array([[1, 0, 0], [0, -1, 0], [0, 0, -1]], dtype=float)
