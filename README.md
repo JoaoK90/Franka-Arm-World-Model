@@ -2,7 +2,9 @@
 
 ![The robot's camera view, what the world model imagines 1 and 10 pushes ahead, and the goal image](renders/final/imagination/final/hard_task00_win.gif)
 
-A simulated Franka Emika Panda arm learns to push a red block to a goal on a table. It learns a world model that predicts what each push will do, imagines many push sequences with it, executes the first push of the best one and plans again. If someone moves the block, it replans from what it sees. Simulation only
+A Franka Panda arm in MuJoCo learns to predict and push a block using DINO World Model. Simulation only.
+
+It imagines many push sequences with it, executes the first push of the best one and plans again. If someone moves the block, it replans from what it sees.
 
 The project covers the whole pipeline in MuJoCo:
 
