@@ -28,7 +28,7 @@ Franka-Arm-World-Model/
 │   ├── probe.py               # Token probe: reads gripper and block positions out of tokens
 │   ├── decoder.py             # Token decoder: tokens back to an image, for visualization
 │   ├── splits.py              # Train/val/test split by episode, shared by every model
-│   └── device.py              # Torch device selection (CUDA, Apple MPS, CPU)
+│   └── device.py              # Torch device selection (CUDA, Apple MPS, CPU) and AMP dtype (bf16 / Turing fp16)
 ├── planning/
 │   ├── cem.py                 # Vectorized Cross-Entropy Method planner and the position cost
 │   ├── mpc.py                 # MPC agent and the closed-loop trial runner of every benchmark
@@ -125,7 +125,7 @@ The trained models are in `checkpoints/`, so these commands work from a fresh cl
 python scripts/demos/view_scene.py                               # the scene
 python scripts/demos/run_mpc.py                                  # Stage 1, live
 python scripts/eval/eval_visual_mpc.py --suite hard --trials 10  # Stage 2 benchmark
-python scripts/demos/run_visual_mpc.py --suite hard --task 3     # Stage 2, live: drag the block to perturb it
+python scripts/demos/run_visual_mpc.py --suite hard --task 3     # Stage 2, live: drag block to perturb (--once to exit; screen-only goal/workspace)
 python scripts/demos/visualize_imagination.py                    # imagination GIFs
 ```
 

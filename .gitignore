@@ -46,13 +46,18 @@ logs/
 /checkpoints/old/
 /renders/old/
 
-# Generated renders and videos: keep only the final DINO-WM plots
+# Generated renders and videos: keep only the shipped reference/final plots
 /renders/overhead/
+/renders/imagined/
+/renders/decoder_eval.png
+/renders/final/imagination/*_keyframes/
+/renders/final/imagination/*_perturb/
 /renders/dino_wm*.png
 !/renders/dino_wm_ms5k_*.png
 /renders/visual_mpc*
 !/renders/visual_mpc_ms5k_standard.png
 !/renders/visual_mpc_ms5k_hard.png
+/renders_local_backup/
 
 # IDEs and OS files
 .vscode/

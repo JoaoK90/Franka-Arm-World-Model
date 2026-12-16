@@ -86,6 +86,25 @@ def draw_goal_in_viewer(viewer, model, goal_xy, alpha=0.8):
         scene.ngeom = 1
 
 
+def draw_workspace_in_viewer(viewer, model, alpha=0.65):
+    """Append the workspace border sites as viewer-only overlay geoms (never rendered to offscreen cameras)."""
+    with viewer.lock():
+        scene = viewer.user_scn
+        for name in ("ws_x_min", "ws_x_max", "ws_y_min", "ws_y_max"):
+            sid = model.site(name).id
+            rgba = model.site_rgba[sid].copy()
+            rgba[3] = alpha
+            mujoco.mjv_initGeom(
+                scene.geoms[scene.ngeom],
+                mujoco.mjtGeom.mjGEOM_BOX,
+                model.site_size[sid].copy(),
+                model.site_pos[sid].copy(),
+                np.eye(3).flatten(),
+                rgba.astype(np.float32),
+            )
+            scene.ngeom += 1
+
+
 def get_goal_marker_xy(model, data, clamp_to_table=True):
     """Read the mocap goal_marker (x, y) position, keeping it flat inside the workspace."""
     mocap_id = model.body_mocapid[model.body("goal_marker").id]

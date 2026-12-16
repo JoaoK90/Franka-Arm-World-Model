@@ -43,7 +43,7 @@ from planning.visual_mpc import (
 from sim.camera import CameraRig
 from sim.config import RENDERS_DIR, VISION_CAMERA, VISION_CROP
 from sim.env import TASK_SUITES, PushEnv, sample_tasks
-from sim.robot import draw_goal_in_viewer, load_model
+from sim.robot import draw_goal_in_viewer, draw_workspace_in_viewer, load_model
 from sim.utils import save_gif, side_by_side
 
 
@@ -107,6 +107,7 @@ def main():
         viewer = mujoco.viewer.launch_passive(model, env.data)
         env.viewer = viewer
         draw_goal_in_viewer(viewer, model, task.goal_xy)  # on screen only: the camera never sees it
+        draw_workspace_in_viewer(viewer, model)
         print("TIP: double-click the red block, then Ctrl + right-drag to move it while the robot works.")
 
     def log(step, dist, agent):
